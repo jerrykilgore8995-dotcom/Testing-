@@ -19,6 +19,14 @@ The higher-frequency spot check covers five equally spaced Input Drive positions
 
 At −20 dBu and 20 kHz, the Stock bounded renderer put a folded third harmonic at 15.9 kHz, measuring −61.8 dBFS with the fundamental normalized to 0 dBFS. The band-limited SPICE waveform measured −101.7 dBFS in the same bin.
 
+New comparisons use 5% relative gain and THD, a 5° phase limit, and a 0.001 percentage-point absolute THD floor. The grid reports gain, phase and THD pass status independently. When there are no harmonics below Nyquist, the THD field is unassessed and the row needs a folded-spectrum test.
+
+The wider SPICE sweep uses 101 Input Drive positions at 50, 200, 400, 2000, 3000, 7000 and 12000 Hz, in all three modes and at eight source levels from −60 to +22 dBu. The schedule spans the drive range first and fills in intermediate settings. A checkpoint avoids recomputing the same effective drive. The saved snapshot covers completed measurements only.
+
+```sh
+python3 scripts/measure-control-grid.py --frequency 50 200 400 2000 3000 7000 12000 --level -60 -48 -36 -24 -12 0 12 22 --output-position 50 --cache sweep-cache > expanded-grid.csv
+```
+
 ```sh
 python3 scripts/measure-native-bandwidth.py --bounded-renderer driven build-bounded/Cat22BoundedRender --frequency 15000 20000 --level -40 -20 > bounded-alias.csv
 ```
@@ -39,6 +47,28 @@ python3 scripts/compare-bounded-program.py build-bounded/Cat22BoundedRender capt
 The drive cases cover seven amplitude plateaus across low and high frequency content. The model excludes the holdout and percussive cases from fitting. Their latency-aligned relative waveform RMS error was 14.25% and 18.17% in Stock, 8.14% and 6.61% in Vocal, and 21.37% and 29.70% in Boom.
 
 The seeded, band-limited pink-noise burst was also held out. Stock measured 10.08% relative waveform RMS error and +0.24 dB RMS level error.
+
+## Four-branch spectral-balance test
+
+The flat stimulus uses nine equal-amplitude tones from 100 Hz to 10 kHz. The bright stimulus keeps the same amplitudes and phases through 7.5 kHz and raises only 10 kHz by 6 dB. The recorder captures quiet and driven versions in Stock, Vocal and Boom. The comparator reports the line voltage, each band's loaded current and the band contribution estimated after removing the return current from the shared mix node. The branch estimates use the small-signal port admittance. It also reports the actual SPICE control voltages and the line spectrum outside the nine input-tone bins.
+
+```sh
+python3 scripts/capture-bounded-program.py comb --program comb-flat-quiet comb-bright-quiet comb-flat-driven comb-bright-driven
+python3 scripts/compare-bounded-comb.py build-bounded/Cat22BoundedRender comb bounded-ac.csv > comb-validation.csv
+```
+
+For the driven Stock pair, the 10 kHz line output increases by 4.68 dB in SPICE and 4.85 dB in the bounded engine. At 3 kHz the input is unchanged and band 4's estimated line contribution drops by 3.71 dB in SPICE and 2.26 dB in the bounded engine. Band 4's SPICE control voltage rises by about 108 mV. The agreement at the line output can therefore hide a larger error within the compressor branch.
+
+The AC waveform check removes only the independently reported DC offset from the same aligned analysis window. This avoids interpreting the mean of a short, active audio interval as circuit bias. On the driven Stock pairs, the current bounded engine measures 7.40% relative waveform error for the flat stimulus and 6.61% for the bright stimulus.
+
+The fitted gain curves can also use a separate quiet SPICE interval as the bias reference. Fitting current around that circuit bias improved the held-out Stock and Boom multitone waveforms, while the driven Stock band's 3 kHz response still exceeded 5%. This calibration is available through `--bias-reference percussive`, which uses only the silent opening of that capture.
+
+The `shape-steps` capture adds training signals with changes in both level and relative energy above 3 kHz. The paired comb signals are held out of that fit. In the shape-trained candidate, the measured band 4 change at 3 kHz improved from −2.26 to −3.73 dB against −3.71 dB in SPICE. At 10 kHz, the same band's change was +2.28 dB against +3.20 dB in SPICE. The driven bright line spectrum outside the nine input bins measured 0.49% in the candidate versus 1.56% in SPICE. These discrepancies keep the candidate outside the fidelity gate.
+
+```sh
+python3 scripts/capture-bounded-program.py captures --program shape-steps
+python3 scripts/fit-bounded-bands.py bounded-ac.csv captures ShapeProfile.h --training-extra drive-bass drive-bright shape-steps --balance-levels
+```
 
 ## Host test
 

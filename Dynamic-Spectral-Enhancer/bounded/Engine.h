@@ -29,7 +29,8 @@ public:
         }
     }
 
-    double tick(double input, bool render = true) noexcept {
+    double tick(double input, bool render = true,
+                std::array<double, 4>* contributions = nullptr) noexcept {
         positions = positions == 0 ? fit::taps - 1 : positions - 1;
         history[positions] = history[positions + fit::taps] = input;
         const auto& kernels = fit::kernels[selectedMode];
@@ -52,7 +53,11 @@ public:
             const double gain = std::lerp(gains[left], gains[left + 1], position - left);
             const auto* phases = gains + fit::knots;
             const double phase = std::lerp(phases[left], phases[left + 1], position - left);
-            output += gain * dot(kernels[band + 1], audio) + phase * dot(kernels[band + 9], audio);
+            const double contribution = gain * dot(kernels[band + 1], audio)
+                                      + phase * dot(kernels[band + 9], audio);
+            output += contribution;
+            if (contributions)
+                (*contributions)[band] = contribution;
         }
         return output;
     }

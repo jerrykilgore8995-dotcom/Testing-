@@ -2,18 +2,24 @@
 """Measure the SPICE fixture at each effective input drive and expand output trim."""
 
 import argparse
+from collections import deque
 from concurrent.futures import ProcessPoolExecutor
 import csv
 from dataclasses import dataclass
 from decimal import Decimal
+from hashlib import sha256
 from io import StringIO
 from itertools import product
+import json
 import math
+from pathlib import Path
+import shutil
 import sys
+from tempfile import NamedTemporaryFile
 
 import numpy as np
 
-from ideal_audio import BAND_CONTROLS, BAND_OUTPUTS, MIX_RESISTORS, PROCESSING, make_deck, run_spice
+from ideal_audio import BAND_CONTROLS, BAND_OUTPUTS, BENCH, MIX_RESISTORS, PROCESSING, make_deck, run_spice
 
 
 NODES = ("src", "primary", "mix", *BAND_OUTPUTS, *BAND_CONTROLS)
@@ -80,8 +86,57 @@ def tone_measurement(ngspice, condition, settle):
 
 
 def measure(task):
-    ngspice, condition, settle = task
-    return condition, tone_measurement(ngspice, condition, settle)
+    ngspice, condition, settle, cache = task
+    if cache is None:
+        return condition, tone_measurement(ngspice, condition, settle)
+    key = sha256(f"{condition.mode}:{condition.frequency}:{condition.effective_db_u.normalize()}".encode())
+    path = cache / (key.hexdigest() + ".json")
+    if path.is_file():
+        return condition, json.loads(path.read_text())
+    reading = tone_measurement(ngspice, condition, settle)
+    partial = None
+    try:
+        with NamedTemporaryFile("w", dir=cache, delete=False) as stream:
+            partial = Path(stream.name)
+            json.dump(reading, stream, allow_nan=False)
+        partial.replace(path)
+    finally:
+        if partial is not None:
+            partial.unlink(missing_ok=True)
+    return condition, reading
+
+
+def cache_directory(directory, ngspice, settle):
+    executable = shutil.which(ngspice)
+    if executable is None:
+        raise FileNotFoundError(ngspice)
+    stamp = sha256(repr(settle).encode())
+    files = [Path(executable), Path(__file__), Path(__file__).with_name("ideal_audio.py")]
+    files.extend(sorted(path for path in BENCH.parent.rglob("*") if path.is_file()
+                        and path.suffix.lower() in (".cir", ".inc", ".lib", ".sub", ".mod")))
+    for path in files:
+        stamp.update(path.name.encode())
+        stamp.update(sha256(path.read_bytes()).digest())
+    cache = directory / stamp.hexdigest()
+    cache.mkdir(parents=True, exist_ok=True)
+    return cache
+
+
+def coarse_to_fine(levels):
+    """Cover the drive range early while retaining every requested level."""
+    if not levels:
+        return
+    yield levels[0]
+    if len(levels) == 1:
+        return
+    yield levels[-1]
+    intervals = deque([(0, len(levels) - 1)])
+    while intervals:
+        low, high = intervals.popleft()
+        center = (low + high) // 2
+        if center != low:
+            yield levels[center]
+            intervals.extend(((low, center), (center, high)))
 
 
 def expand(condition, reading, controls, output_positions):
@@ -108,6 +163,7 @@ def main():
     parser.add_argument("--output-position", nargs="+", type=int, default=range(101))
     parser.add_argument("--settle", type=float, default=.35)
     parser.add_argument("--jobs", type=int, default=6)
+    parser.add_argument("--cache", type=Path, help="Reuse completed SPICE captures across sweeps")
     args = parser.parse_args()
     if any(f < 20 or f > 20000 for f in args.frequency):
         parser.error("Use audio-band frequencies between 20 Hz and 20 kHz")
@@ -122,7 +178,8 @@ def main():
     for level, position in product(args.level, args.input_position):
         controls.setdefault(level + trim(position), []).append((level, position))
     conditions = [Condition(mode, frequency, effective_level)
-                  for mode, frequency, effective_level in product(args.mode, args.frequency, sorted(controls))]
+                  for effective_level, frequency, mode in product(coarse_to_fine(sorted(controls)),
+                                                                  args.frequency, args.mode)]
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(("mode", "frequency_hz", "source_db_u", "input_position_pct", "output_position_pct",
                      "effective_db_u", "trimmed_line_v_rms", "trimmed_gain_db", "phase_deg",
@@ -134,7 +191,8 @@ def main():
     print(f"{len(conditions)} SPICE captures for "
           f"{len(args.mode)*len(args.frequency)*len(args.level)*len(args.input_position)*len(args.output_position)}"
           " control combinations", file=sys.stderr, flush=True)
-    tasks = ((args.ngspice, case, args.settle) for case in conditions)
+    cache = cache_directory(args.cache, args.ngspice, args.settle) if args.cache else None
+    tasks = ((args.ngspice, case, args.settle, cache) for case in conditions)
     with ProcessPoolExecutor(max_workers=args.jobs) as pool:
         for condition, reading in pool.map(measure, tasks):
             writer.writerows(expand(condition, reading, controls[condition.effective_db_u], args.output_position))

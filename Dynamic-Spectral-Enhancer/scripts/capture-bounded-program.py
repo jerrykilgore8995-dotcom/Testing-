@@ -11,7 +11,7 @@ import math
 import numpy as np
 from scipy.signal import firwin, resample_poly
 
-from ideal_audio import BAND_CONTROLS, BAND_OUTPUTS, MIX_RESISTORS, PROCESSING, make_deck, run_spice
+from ideal_audio import BAND_CONTROLS, BAND_OUTPUTS, COMB_TONES, MIX_RESISTORS, PROCESSING, make_deck, run_spice
 
 
 RATE = 44100
@@ -40,16 +40,37 @@ SIGNALS = {
     "drive-bright": ([(853, -15), (4213, 0), (9173, -9), (17123, -20)], [], 0, 0),
     "pink-noise": ([], [], 0, 0),
 }
+DEFAULT_PROGRAMS = tuple(SIGNALS)
+SIGNALS["shape-steps"] = ([], [], 0, 0)
+for label, level in (("quiet", -42), ("driven", -30)):
+    for kind, high_boost in (("flat", 0), ("bright", 6)):
+        tones = [(hz, level + (high_boost if hz == 10000 else 0)) for hz in COMB_TONES]
+        SIGNALS[f"comb-{kind}-{label}"] = (tones, [], 0, 0)
 
 
 def expression(name):
     constant, changing, begin, end = SIGNALS[name]
 
-    def multisine(tones):
+    def multisine(tones, first_phase=0):
         return " + ".join(
             f"{math.sqrt(2)*.775*10**(level/20):.12g}*sin({2*math.pi*frequency:.15g}*time+{i*i*.217:.8g})"
-            for i, (frequency, level) in enumerate(tones)
+            for i, (frequency, level) in enumerate(tones, start=first_phase)
         ) or "0"
+
+    if name == "shape-steps":
+        low = (73, 173, 419, 937, 1867, 2861)
+        upper = (4373, 7321, 9613, 11827, 15121, 18041)
+        low_gates, upper_gates = [], []
+        for i, (level, tilt) in enumerate(((-49, -8), (-38, 3), (-26, -6), (-43, 10),
+                                            (-28, 7), (-21, -7), (-33, 0))):
+            start = .035 + .103 * i
+            stop = start + .103
+            gate = f".25*(1+tanh((time-{start:.6f})/.0009))*(1+tanh(({stop:.6f}-time)/.0009))"
+            low_gates.append(f"{10**(level/20):.12g}*({gate})")
+            upper_gates.append(f"{10**((level+tilt)/20):.12g}*({gate})")
+        low_signal = multisine([(hz, 0) for hz in low])
+        upper_signal = multisine([(hz, 0) for hz in upper], first_phase=len(low))
+        return f"({low_signal})*({' + '.join(low_gates)})+({upper_signal})*({' + '.join(upper_gates)})"
 
     if name.startswith("drive-"):
         stages = []
@@ -135,7 +156,7 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--ngspice", default="ngspice")
     parser.add_argument("--mode", nargs="+", choices=PROCESSING, default=PROCESSING)
-    parser.add_argument("--program", nargs="+", choices=SIGNALS, default=list(SIGNALS))
+    parser.add_argument("--program", nargs="+", choices=SIGNALS, default=DEFAULT_PROGRAMS)
     parser.add_argument("--jobs", type=int, default=3)
     parser.add_argument("--device-state", action="store_true",
                         help="Also capture detector, bootstrap and both attenuator JFET voltages")

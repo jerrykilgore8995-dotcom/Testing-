@@ -48,7 +48,7 @@ def native(case):
     fundamental = abs(components[0])
     return (mode, frequency, level), (fundamental / math.sqrt(2), np.angle(components[0], deg=True),
                                      100*np.linalg.norm(components[1:]) / max(fundamental, 1e-30),
-                                     float(stats["stereo_max_ms"]))
+                                     float(stats["stereo_max_ms"]), max_order)
 
 
 def key(row):
@@ -81,23 +81,28 @@ def main():
     writer.writerow(("mode", "frequency_hz", "source_db_u", "input_position_pct", "output_position_pct",
                      "effective_db_u", "line_amplitude_error_pct", "phase_error_deg",
                      "spice_in_band_thd_pct", "bounded_in_band_thd_pct",
-                     "max_stereo_ms", "accepted"))
+                     "max_stereo_ms", "gain_pass", "phase_pass", "thd_pass", "accepted"))
     failures = 0
     with read(args.reference) as reference:
         for row in csv.DictReader(reference):
-            voltage, phase, thd, time = cases[key(row)]
+            voltage, phase, thd, time, max_order = cases[key(row)]
             trimmed = voltage * 10 ** (.48 * (int(row["output_position_pct"]) - 50) / 20)
             error = 100 * (trimmed / float(row["trimmed_line_v_rms"]) - 1)
             angle = (phase - float(row["phase_deg"]) + 180) % 360 - 180
             thd_ref = float(row["in_band_thd_pct"])
             # 0.001% equates to -100 dBFS with the fundamental normalized to 0.
-            thd_accepted = abs(thd - thd_ref) <= max(.001, args.error_pct * thd_ref / 100)
-            accepted = (abs(error) <= args.error_pct and abs(angle) <= args.phase_error_deg
-                        and thd_accepted and time <= 11.6)
+            gain_pass = abs(error) <= args.error_pct
+            phase_pass = abs(angle) <= args.phase_error_deg
+            # Above half Nyquist, an in-band THD figure cannot certify the
+            # response. These rows need the separate folded-spectrum check.
+            thd_pass = (abs(thd - thd_ref) <= max(.001, args.error_pct * thd_ref / 100)
+                        if max_order > 1 else None)
+            accepted = gain_pass and phase_pass and bool(thd_pass) and time <= 11.6
             failures += not accepted
             writer.writerow((*[row[name] for name in ("mode", "frequency_hz", "source_db_u",
                              "input_position_pct", "output_position_pct", "effective_db_u")],
-                             error, angle, thd_ref, thd, time, int(accepted)))
+                             error, angle, thd_ref, thd, time, int(gain_pass), int(phase_pass),
+                             "" if thd_pass is None else int(thd_pass), int(accepted)))
     if failures:
         print(f"{failures} combinations exceeded at least one tolerance", file=sys.stderr)
         raise SystemExit(5)

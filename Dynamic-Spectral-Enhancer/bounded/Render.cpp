@@ -10,8 +10,9 @@
 
 int main(int argc, char** argv) {
     int mode = -1;
-    if (argc != 2) {
-        std::cerr << "Usage: Cat22BoundedRender mode < mono_voltage_samples\n";
+    const bool trace = argc == 3 && std::string_view(argv[2]) == "--branches";
+    if (argc != 2 && !trace) {
+        std::cerr << "Usage: Cat22BoundedRender mode [--branches] < mono_voltage_samples\n";
         return 2;
     }
     const std::string_view text(argv[1]);
@@ -26,6 +27,7 @@ int main(int argc, char** argv) {
     if (!std::cin.eof() || input.empty())
         return 2;
     std::vector<double> output(input.size());
+    std::vector<std::array<double, 4>> contributions(trace ? input.size() : 0);
     std::array<dse::bounded::Engine, 2> engines;
     for (auto& engine : engines)
         engine.reset(mode);
@@ -36,7 +38,7 @@ int main(int argc, char** argv) {
     for (std::size_t offset = 0; offset < input.size(); offset += block) {
         const auto start = std::chrono::steady_clock::now();
         for (std::size_t i = offset; i < std::min(offset + block, input.size()); ++i) {
-            output[i] = engines[0].tick(input[i]);
+            output[i] = engines[0].tick(input[i], true, trace ? &contributions[i] : nullptr);
             sum += std::abs(engines[1].tick(-input[i]));
         }
         const auto elapsed = std::chrono::steady_clock::now() - start;
@@ -51,6 +53,11 @@ int main(int argc, char** argv) {
                   << " second_channel_abs_sum=" << sum << '\n';
     }
     std::cout.precision(16);
-    for (double sample : output)
-        std::cout << sample << '\n';
+    for (std::size_t i = 0; i < output.size(); ++i) {
+        std::cout << output[i];
+        if (trace)
+            for (const double band : contributions[i])
+                std::cout << ',' << band;
+        std::cout << '\n';
+    }
 }

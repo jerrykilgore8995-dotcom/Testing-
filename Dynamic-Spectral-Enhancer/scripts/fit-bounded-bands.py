@@ -67,12 +67,28 @@ def aligned(wave):
     return np.pad(wave[..., :-DELAY], [(0, 0)] * (wave.ndim - 1) + [(DELAY, 0)])
 
 
-def load_program(path, taps):
+def quiescent_bias(path):
+    quiet = slice(1024, 1400)
+    with np.load(path) as wave:
+        if np.max(abs(wave["stimulus"][quiet])) > 1e-7:
+            raise ValueError(f"{path} is active in the quiescent reference window")
+        return (wave["band_current"][:, quiet].mean(axis=1), wave["line"][quiet].mean(),
+                wave["mix"][quiet].mean())
+
+
+def load_program(path, taps, bias=None):
     with np.load(path) as wave:
         stimulus = wave["stimulus"]
-        measured = aligned(wave["band_current"] - wave["band_current"][:, 1024:1536].mean(axis=1)[:, None])
-        line = aligned(wave["line"] - wave["line"][1024:1536].mean())
-        mix = wave["mix"] - wave["mix"][1024:1536].mean()
+        current = wave["band_current"]
+        line = wave["line"]
+        mix = wave["mix"]
+        if bias is None:
+            initial = slice(1024, 1536)
+            bias = current[:, initial].mean(axis=1), line[initial].mean(), mix[initial].mean()
+    current_bias, line_bias, mix_bias = bias
+    measured = aligned(current - current_bias[:, None])
+    line = aligned(line - line_bias)
+    mix = mix - mix_bias
     measured += signal.fftconvolve(mix[None, :], taps[13:17], axes=-1)[:, :len(stimulus)]
     model = signal.fftconvolve(stimulus[None, :], taps, axes=-1)[:, :len(stimulus)]
     return model, measured, line
@@ -155,17 +171,20 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--training-extra", nargs="*", default=())
     parser.add_argument("--balance-levels", action="store_true")
+    parser.add_argument("--bias-reference", metavar="PROGRAM",
+                        help="Use the silent opening of this SPICE program as the circuit bias")
     args = parser.parse_args()
     archive = np.genfromtxt(args.ac, names=True, delimiter=",", dtype=None, encoding="utf-8")
     taps = [profile(archive, mode) for mode in PROCESSING]
     modes = []
     for mode, bank in zip(PROCESSING, taps, strict=True):
-        programs = [load_program(args.captures / f"{mode}-{case}.npz", bank)
+        bias = quiescent_bias(args.captures / f"{mode}-{args.bias_reference}.npz") if args.bias_reference else None
+        programs = [load_program(args.captures / f"{mode}-{case}.npz", bank, bias)
                     for case in (*FIT_CASES, *args.training_extra)]
         settings = [fit_gain(programs, band, args.balance_levels) for band in range(4)]
         modes.append(settings)
         for case in HOLDOUTS:
-            model, _, measured = load_program(args.captures / f"{mode}-{case}.npz", bank)
+            model, _, measured = load_program(args.captures / f"{mode}-{case}.npz", bank, bias)
             prediction = drive(model, settings)
             idx = slice(SETTLING, -DELAY)
             relative = np.linalg.norm(prediction[idx] - measured[idx]) / np.linalg.norm(measured[idx])
