@@ -1,17 +1,23 @@
 # Dynamic Spectral Enhancer
 
-This directory contains the stock Cat. 22 circuit work for a Windows x64 VST3. The electrical reference is Dolby drawing ADC 441 for serial numbers 15000 and up. See [references and progress](docs/reference.md) for the current state of the SPICE circuit, measurement conditions, and model provenance.
+The stock circuit transcription targets Dolby drawing ADC 441 for Cat. 22 modules with serial numbers 15000 and up. The card netlist exposes its supply, audio, control, and service test pins. It includes the four compressor circuits, summing and output stages, regulator, meter, and tone circuitry.
 
-## Run the front-end fixture
+See [circuit references and required inputs](docs/reference.md) for the exact component models and calibration values needed to enable simulation. The fixture intentionally requires a local `approved-models.inc` and `factory-trims.inc`. Both files are absent pending sourcing or characterization.
 
-Install ngspice and use Python 3 to prepare the two locally required transistor models.
+## Measurement fixtures
+
+After the model and trim sources are verified, run the fixtures from `spice/testbenches`.
 
 ```sh
-python3 scripts/prepare-front-end-models.py
-cd spice/testbenches
 ngspice -b front-end-ac.cir
+ngspice -b stock-card.cir
 ```
 
-The console shows the operating points and low-pass corner. The generated `front-end-ac.dat` provides frequency, magnitude in dB, and unwrapped phase in degrees. The fixture uses ideal rails and includes the input, driver, and unloaded compressor interfaces of Bands 3 and 4. The input stage sees the loading of the two connected filters.
+The Python runner reproduces the service-manual signal levels using an external 850 Hz sine. Its per-band test uses an AC-coupled generator at the service pin and a Cat. 35-style AC load. It reports simulated AC and DC voltages and identifies points in the published windows.
 
-The test fixture measures these stages in isolation. The stock module still requires integration and validation before the Vocal and Boom variants and C++ solver are implemented.
+```sh
+python3 scripts/measure-stock-transfer.py
+python3 scripts/measure-stock-transfer.py --compressors
+```
+
+The model must pass stock validation before either modification or the C++ port.

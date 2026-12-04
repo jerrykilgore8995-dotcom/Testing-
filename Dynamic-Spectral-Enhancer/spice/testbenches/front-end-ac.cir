@@ -1,5 +1,5 @@
 Cat. 22 ADC 441 front-end development fixture
-.include "../models/front-end-models.inc"
+.include "../models/approved-models.inc"
 .include "../stock/input-and-driver.inc"
 .include "../stock/band4-filter.inc"
 .include "../stock/band3-filter.inc"

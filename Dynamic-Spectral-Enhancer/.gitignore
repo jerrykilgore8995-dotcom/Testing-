@@ -1,2 +1,4 @@
-/spice/models/front-end-models.inc
-/spice/testbenches/front-end-ac.dat
+/spice/models/approved-models.inc
+/spice/testbenches/factory-trims.inc
+/spice/testbenches/*-ac.dat
+__pycache__/

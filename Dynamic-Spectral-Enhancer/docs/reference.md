@@ -1,41 +1,34 @@
-# Circuit reference and progress
+# Stock Cat. 22 circuit reference
 
-The working revision is **ADC 441, serial 15000 and up**. The Dolby service manual identifies the schematic on PDF page 75, describes the module in Section 10, and gives the Cat. 35 test procedures in Section 13. The standalone first scan is the clearest copy found for reading part values and junctions.
+The transcription follows ADC 441, serial 15000 and up. The Dolby manual contains the full schematic on PDF page 75, the circuit description in Section 10, and the Cat. 35 verification procedure in Section 13. The large-format schematic scans preserve component labels and junctions better than the service-manual foldout.
 
-- [Dolby Models 330/360 series service manual, including Cat. 22](https://richardhess.com/manuals/Dolby/dolby_361.pdf)
-- [ADC 441 standalone high-resolution drawing](https://www.richardhess.com/manuals/Dolby/Dolby%20CAT%2022%20Schematic%20scan%2001.pdf)
+- [Dolby 330/360 series service manual](https://richardhess.com/manuals/Dolby/dolby_361.pdf)
+- [ADC 441 large-format scan](https://www.richardhess.com/manuals/Dolby/Dolby%20CAT%2022%20Schematic%20scan%2001.pdf)
+- [ADC 441 large-format scan with service test points marked](https://www.richardhess.com/manuals/Dolby/Dolby%20CAT%2022%20Schematic%20scan%2002.pdf)
 - [Model 361 calibration](https://www.richardhess.com/manuals/Dolby/Dolby_361_Section_8-2_Calibration.pdf)
-- [Orchid Electronics Vocal modification](https://www.atomheartstudio.com/gears/Dolby%20Cat%2022%20mod_2.pdf)
-- [Cat. 22 module photograph reference](https://retrogearshop.com/collections/newest-arrivals/products/dolby-a-type-cat22-cards?_fid=82e6359f3&_pos=124&_ss=c)
 
-## Model provenance
+## Device models
 
-| Drawing parts in these stages | Selected source | Status |
-| --- | --- | --- |
-| BC169C, BC169, BC168 | Philips BC547C model from the pinned mirror of the LTspice BJT library | Preliminary substitute. High-gain NPN, comparable collector junction capacitance and sufficient voltage rating. Device gain, noise, and junction behavior still need comparison at the actual operating points. |
-| 2N4058, BC214 | Philips BC557B model from the same pinned library | Preliminary substitute. PNP, B gain group, 45 V rating. Low-current gain and UHF behavior need direct comparison. |
-| SPF321 | Unresolved | Characterize or justify a JFET replacement in the actual attenuation network and filter. Respect the use of a common gate bootstrap network and separately selected trims. |
-| 1N914 and SFD108 | Unresolved | Acquire a documented silicon 1N914 model and characterize a germanium SFD108 candidate at the final integrator currents. |
-| Circuit passives | ADC 441 designators and nominal values | Initial simulations use ideal R and C. Match specified tolerances and assess material capacitor parasitics before stock validation. |
+Keep inaccurate or unverified models out of the stock simulation. Use original manufacturer models where available, documented appropriate equivalents with manufacturer models, or independently verified models based on device measurements. Store copyrighted vendor files locally and use circuit-facing adapter names when required.
 
-ADC 441 lists BC414LC and BC416LC as approved equivalents for most small-signal NPN and PNP positions respectively. The current models are working candidates for circuit bring-up. Their use does not certify distortion or original device fidelity. `scripts/prepare-front-end-models.py` acquires the two model cards locally from a pinned source and removes simulator-specific library metadata. The repository does not redistribute those models.
+| Original part | Current source status |
+| --- | --- |
+| SPF321 | No verified model or documented equivalent located. The model needs channel resistance over control and signal voltage, pinch-off, transfer, gate leakage and capacitance. The compressor shunt pairs are selected for similar pinch-off voltages. |
+| BC167, BC168, BC169, BC169C, BC184, BC382 | ADC 441 documents BC414LC as an approved equivalent for most NPN devices. Exact or approved-equivalent model acquisition remains open. [BC167–169 device specifications](https://www.datasheetarchive.com/?q=bc169c) |
+| BC212, BC214, 2N3702, 2N4058 | ADC 441 documents BC416LC as an approved equivalent for most PNP devices. Exact or approved-equivalent model acquisition remains open. [Central Semiconductor 2N4058 data sheet](https://www.mouser.com/datasheet/2/68/2n4058-4062-740844.pdf) |
+| BFR40, BFR80 | These line output devices are outside the drawing's general NPN/PNP substitution rule. No verified SPICE card acquired. |
+| 1S920, SFD108 | No verified model acquired. SFD108 is a germanium point-contact diode in each compressor's final integrator. [SFD108 documentation and cross-reference](https://www.radiomuseum.org/tubes/tube_sfd108.html) |
+| TIP31 | Exact-number third-party model source located. Model provenance and suitability checks remain open. [Virginia Tech model library](https://www.opel.ece.vt.edu/reference/datasheets.html) |
+| 1N914, 1N4148 | Both exact manufacturer files were retrieved and identify Central Semiconductor as their author. Vendor licenses restrict redistribution. [1N914](https://central.aeminc.com/docs/ENGINEERING/CSM/1N914.LIB), [1N4148](https://central.aeminc.com/docs/ENGINEERING/CSM/1N4148.LIB) |
+| BZY88 C6V8, C9V1 | Locate exact models or verify an equivalent against the original reverse I–V curves at the regulator's operating currents. |
+| 2N4871 | Exact Central Semiconductor wrapper acquired. The vendor model calls its additional `gen_ujt` subcircuit, which is absent from the download. The card expects adapter `CAT22_2N4871` in emitter, B1, B2 order. The vendor wrapper itself is B2, emitter, B1. [Manufacturer model](https://central.aeminc.com/docs/ENGINEERING/CSM/2N4871.LIB) |
 
-## Initial SPICE result
+## Factory-selected components
 
-ngspice 39, default 27 °C, 100 Ω signal source, stiff 18 V and 10 V rails, module output pin 6 with its schematic 47 kΩ return, and no hardware or additional external termination. The 100 Ω source is a fixture choice pending the host/card calibration. Bands 3 and 4 are connected at their filter inputs. Their outputs are not loaded by the compressor stages for this test.
+The trim file must supply `r101/r102/r111/r112/r117` and their counterparts in Bands 2–4, plus `r583`, `r816`, and the unvalued `r817` from the tone section. For exact unit reproduction, record the effective pair resistances and individual values from the original hardware. Where an independently verified device model is available, use the Cat. 35 calibration windows to fit trims for a representative card and verify against separate test points. Resolve the drawing designation of the 33 kΩ tone control resistor, represented by `R831B` in the transcription.
 
-| Quantity | Result |
-| --- | ---: |
-| Pin 6 gain at 1 kHz relative to module input | +0.0316 dB |
-| Front-end upper −3 dB frequency relative to 1 kHz | 35.475 kHz |
-| Error from Dolby's nominal 34 kHz filter corner | +4.34% |
-| Filter driver idle voltage | 8.074 V |
-| Driver input low-pass output idle voltage | 9.615 V |
+## Circuit checks
 
-The front-end corner is an isolated comparison. Whole-card frequency response, phase, harmonics, and timing remain unverified. The Band 1 and Band 2 filter transcription, compressor topology, summing stage Output 2 stage, line output and meter amplifiers also require integrated simulation. The stock model still needs verification of the discrete power supply, and transcription of the tone and switching network, host wiring, and final model selection and trim setup.
+The first test is the power regulator, with nominal 24 V input and a published 18.0 V ±0.3 V output. For each compressor, the manual's 850 Hz signal levels are 2 mV, 10 mV, and 40 mV at the band test input. The output windows are 16–18 mV, 55–63 mV, and 67–77 mV respectively, with 6–8 V DC. Separately, applying 3 mV at pin 10 gives pin 4 AC windows of 15–17 mV in encode, 4.8–5.2 mV in direct, and 1.5–1.7 mV in decode. The stock-card measurement fixture drives the module pins directly. Whole-system specifications require the Model 361 I/O network, output transformer and correct termination.
 
-## Mode wiring and appearance
-
-Dolby Section 10.11 identifies R109/R209/R309/R409 as the four compressor-to-sum resistors. The Orchid procedure removes R109/R209 for Vocal. Boom is the corresponding R309/R409 experiment, pending original-path validation. Implement the stock circuit first and compare each modification electrically after stock validation.
-
-The plugin editor reference is the Cat. 22 module's own front faceplate, per the updated design instruction. Use the physical front faceplate as the visual reference and remove branding. Add the controls and band windows specified in the handoff.
+Dolby Section 10.11 identifies R109/R209/R309/R409 as the compressor-to-sum resistors. Orchid Electronics documents opening R109/R209 for Vocal. The R309/R409 counterpart is the planned Boom SPICE test after stock validation. [Orchid Electronics Vocal modification](https://www.atomheartstudio.com/gears/Dolby%20Cat%2022%20mod_2.pdf)

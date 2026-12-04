@@ -20,17 +20,17 @@ C701 input_bias earth 10u
 C702 q700_base earth 27p
 C703 upper_bias q700_collector 10p
 C704 rail14 earth 1u
-D700 input_bias d700_cathode D1N914
-D701 d701_anode q704_base D1N4148
-D702 q703_base lower_bias D1N4148
-Q700 q700_collector q700_base q700_emitter BC547C
-Q701 q701_collector q700_collector q702_base BC557B
-Q702 upper_bias q702_base rail14 BC557B
+D700 input_bias d700_cathode 1N914
+D701 d701_anode q704_base 1N4148
+D702 q703_base lower_bias 1N4148
+Q700 q700_collector q700_base q700_emitter BC382
+Q701 q701_collector q700_collector q702_base BC212
+Q702 upper_bias q702_base rail14 BC212
 Q703 earth q703_base q703_emitter BFR80
 Q704 rail14 q704_base q704_emitter BFR40
-Q705 q704_base q704_emitter line_output BC547C
-Q706 q703_base q703_emitter line_output BC557B
-Q707 upper_bias q707_base lower_bias BC547C
+Q705 q704_base q704_emitter line_output BC184
+Q706 q703_base q703_emitter line_output BC212
+Q707 upper_bias q707_base lower_bias BC184
 J708 lower_bias earth earth SPF321
 .ends cat22_line_amp
 
@@ -46,6 +46,6 @@ R586 meter_feedback earth 287
 R587 meter earth 100k
 C581 q581_collector meter 22u
 C582 q580_collector q581_collector 27p
-Q580 q580_collector q580_base meter_feedback BC547C
-Q581 q581_collector q580_collector rail18 BC557B
+Q580 q580_collector q580_base meter_feedback BC168
+Q581 q581_collector q580_collector rail18 2N3702
 .ends cat22_meter_amp
