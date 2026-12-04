@@ -1,0 +1,23 @@
+Cat. 22 Cat. 35 compressor calibration fixture at the module test pins
+.include "../models/band-bench-models.inc"
+.include "../stock/bands.inc"
+.include "../stock/summing-and-output2.inc"
+.include "band-calibration-trims.inc"
+
+* Fixed rails reproduce the marked bench DC supply conditions.
+* Full-card qualification uses the discrete stabilizer under load.
+V18 rail18 0 18
+V10 rail10 0 10
+V91 rail91 0 9.1
+V38 rail38 0 3.8
+V32 rail32 0 3.2
+Vdriver driver 0 8.25
+Vtone tone_switch 0 15
+Voverride nr_override 0 18
+Vsend send 0 0
+.options rshunt=1e12
+Xbands driver mix rail18 rail10 rail91 rail38 rail32 0
++ b1_in b2_in b3_in b4_in b1_out b2_out b3_out b4_out cat22_bands
+Xsum mix send tone_switch nr_override rail18 0 cat22_nr_addition
+
+* The test runner appends the generator, AC load, and measurement commands.

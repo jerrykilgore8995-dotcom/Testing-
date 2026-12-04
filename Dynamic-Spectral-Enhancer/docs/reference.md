@@ -13,19 +13,27 @@ Keep inaccurate or unverified models out of the stock simulation. Use original m
 
 | Original part | Current source status |
 | --- | --- |
-| SPF321 | No verified model or documented equivalent located. The model needs channel resistance over control and signal voltage, pinch-off, transfer, gate leakage and capacitance. The compressor shunt pairs are selected for similar pinch-off voltages. |
-| BC167, BC168, BC169, BC169C, BC184, BC382 | ADC 441 documents BC414LC as an approved equivalent for most NPN devices. Exact or approved-equivalent model acquisition remains open. [BC167–169 device specifications](https://www.datasheetarchive.com/?q=bc169c) |
-| BC212, BC214, 2N3702, 2N4058 | ADC 441 documents BC416LC as an approved equivalent for most PNP devices. Exact or approved-equivalent model acquisition remains open. [Central Semiconductor 2N4058 data sheet](https://www.mouser.com/datasheet/2/68/2n4058-4062-740844.pdf) |
+| SPF321 | The selected substitute is the Siliconix 2N5484 for the matched attenuator pair, with its 2N5486 family member in the compressor amplifier position. Both model cards are sourced from the LTspice library. The measured fit used their supplied cutoff values of −1.5 V and −4.0 V respectively and adjusted the AOT resistors. |
+| BC167, BC168, BC169, BC169C, BC184, BC382 | ADC 441 documents BC414LC as an equivalent for most small-signal NPN devices. The fixed-rail fixtures use the BC550C model from the OrCAD European BJT library for BC168/169/169C. Philips lists BC550 as the BC414 replacement. The unused positions have yet to be verified. [Philips replacement guide](https://tubedata.altanatubes.com.br/other/Philips/elcoma/Philips_ReplacementGuideForSemiconductors_1977-09.pdf) |
+| BC212, BC214, 2N3702, 2N4058 | ADC 441 documents BC416LC as an equivalent for most small-signal PNP devices. The fixed-rail module uses the BC560C OrCAD model as the BC214 replacement per the Philips BC416-to-BC560 family cross-reference. The North American BJT library provides exact-type 2N4058 and 2N3702 cards derived from National Semiconductor data. [Central Semiconductor 2N4058 data sheet](https://www.mouser.com/datasheet/2/68/2n4058-4062-740844.pdf) |
 | BFR40, BFR80 | These line output devices are outside the drawing's general NPN/PNP substitution rule. No verified SPICE card acquired. |
-| 1S920, SFD108 | No verified model acquired. SFD108 is a germanium point-contact diode in each compressor's final integrator. [SFD108 documentation and cross-reference](https://www.radiomuseum.org/tubes/tube_sfd108.html) |
+| 1S920, SFD108 | The 1S920 remains open. For SFD108, the fixed-rail fixture uses the OA95 OrCAD diode model. Philips explicitly lists OA95 as the SFD108 replacement. [Philips replacement guide](https://frank.pocnet.net/other/Philips/elcoma/Philips_ReplacementGuideForSemiconductors_1978-10.pdf#page=164) |
 | TIP31 | Exact-number third-party model source located. Model provenance and suitability checks remain open. [Virginia Tech model library](https://www.opel.ece.vt.edu/reference/datasheets.html) |
 | 1N914, 1N4148 | Both exact manufacturer files were retrieved and identify Central Semiconductor as their author. Vendor licenses restrict redistribution. [1N914](https://central.aeminc.com/docs/ENGINEERING/CSM/1N914.LIB), [1N4148](https://central.aeminc.com/docs/ENGINEERING/CSM/1N4148.LIB) |
 | BZY88 C6V8, C9V1 | Locate exact models or verify an equivalent against the original reverse I–V curves at the regulator's operating currents. |
 | 2N4871 | Exact Central Semiconductor wrapper acquired. The vendor model calls its additional `gen_ujt` subcircuit, which is absent from the download. The card expects adapter `CAT22_2N4871` in emitter, B1, B2 order. The vendor wrapper itself is B2, emitter, B1. [Manufacturer model](https://central.aeminc.com/docs/ENGINEERING/CSM/2N4871.LIB) |
 
+The acquisition script pins the original library bytes by SHA-256 and assembles the locally used model cards. It preserves the Central 1N914 manufacturer file. ngspice 39 caps that model's junction potential `VJ` at 2 V. The ngspice JFET cards omit the LTspice-only avalanche parameters. These bench tests do not characterize reverse-breakdown behavior.
+
 ## Factory-selected components
 
 The trim file must supply `r101/r102/r111/r112/r117` and their counterparts in Bands 2–4, plus `r583`, `r816`, and the unvalued `r817` from the tone section. For exact unit reproduction, record the effective pair resistances and individual values from the original hardware. Where an independently verified device model is available, use the Cat. 35 calibration windows to fit trims for a representative card and verify against separate test points. Resolve the drawing designation of the 33 kΩ tone control resistor, represented by `R831B` in the transcription.
+
+### 850 Hz fit and validation
+
+With the stock analog signal topology and 850 Hz external generator, the four bands meet every published Cat. 35 gain/law AC window and the 6–8 V DC window. For Bands 1–2 the selected effective bias/control values are 24 kΩ and 165 kΩ. For Bands 3–4 they are 23.8 kΩ and 155 kΩ. These are fitted values for the substitute models. The remaining parallel resistors in these pairs and the optional gain trim position are left open in the calibration fixture.
+
+The separate fixed-rail pin 10 → pin 4 path test gives 16.114 mV in encode, 5.022 mV in direct, and 1.637 mV in decode from 3 mV at 850 Hz. These independent checks fall within the Cat. 35 windows. The model uses the actual band circuits and summing stages. The data are archived under `measurements/spice/`.
 
 ## Circuit checks
 

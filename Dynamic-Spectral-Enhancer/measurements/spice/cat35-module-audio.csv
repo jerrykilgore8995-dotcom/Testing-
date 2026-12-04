@@ -1,0 +1,4 @@
+mode,frequency_hz,generator_mv_rms,pin10_mv_rms,pin4_mv_rms,pin4_dc_mv,manual_min_mv,manual_max_mv,in_published_window
+encode,850,3.0,2.999570,16.114200,0.000074,15.0,17.0,True
+direct,850,3.0,2.999570,5.021920,0.000146,4.8,5.2,True
+decode,850,3.0,2.999570,1.637340,0.000158,1.5,1.7,True

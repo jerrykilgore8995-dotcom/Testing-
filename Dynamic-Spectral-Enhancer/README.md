@@ -4,7 +4,19 @@ The stock circuit transcription targets Dolby drawing ADC 441 for Cat. 22 module
 
 See [circuit references and required inputs](docs/reference.md) for the exact component models and calibration values needed to enable simulation. The fixture intentionally requires a local `approved-models.inc` and `factory-trims.inc`. Both files are absent pending sourcing or characterization.
 
-## Measurement fixtures
+## Run the 850 Hz calibration checks
+
+The fixed-rail fixtures simulate the four analog compressor bands and the module's audio path through pin 4. They use the fitted component values saved with the fixture.
+
+```sh
+python3 scripts/prepare-band-models.py
+python3 scripts/measure-stock-transfer.py --isolated-bands
+python3 scripts/measure-stock-transfer.py --module-audio
+```
+
+The measured values and acceptance windows are in [the band CSV](measurements/spice/cat35-band-calibration.csv) and [the module audio CSV](measurements/spice/cat35-module-audio.csv). The fixed-rail tests leave the separate line amplifier, tone oscillator and discrete regulator outside the measurement.
+
+## Whole-card measurement fixtures
 
 After the model and trim sources are verified, run the fixtures from `spice/testbenches`.
 

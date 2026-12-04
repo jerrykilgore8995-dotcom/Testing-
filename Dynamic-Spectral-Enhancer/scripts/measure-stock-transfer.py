@@ -13,7 +13,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 FIXTURE = Path(__file__).resolve().parent.parent / "spice/testbenches"
-MEASUREMENTS = ("source_dc", "source_rms", "output_dc", "output_rms")
+MEASUREMENTS = ("source_dc", "source_rms", "output_mean", "output_dc", "output_rms")
 FREQ_HZ = 850
 WINDOW_SECONDS = 20 / FREQ_HZ
 SETTLE_SECONDS = 0.60
@@ -31,10 +31,14 @@ def run_deck(executable, deck, base, source_node, output_node):
     span = f"from={SETTLE_SECONDS:.12g} to={stop_time:.12g}"
     base += f""".control
 tran 15u {stop_time:.12g} 0 15u
-meas tran source_dc avg v({source_node}) {span}
-meas tran source_rms rms v({source_node}) {span}
-meas tran output_dc avg v({output_node}) {span}
-meas tran output_rms rms v({output_node}) {span}
+let source_delta = v({source_node}) - v({source_node})[0]
+let output_delta = v({output_node}) - v({output_node})[0]
+meas tran source_dc avg source_delta {span}
+meas tran source_rms rms source_delta {span}
+meas tran output_mean avg output_delta {span}
+meas tran output_rms rms output_delta {span}
+let output_dc = output_mean + v({output_node})[0]
+print output_dc
 quit
 .endc
 .end
@@ -56,13 +60,14 @@ quit
         values[metric] = float(match[1])
 
     def ac_mv(point):
-        return math.sqrt(max(0.0, values[point + "_rms"] ** 2 - values[point + "_dc"] ** 2)) * 1000
+        return math.sqrt(max(0.0, values[point + "_rms"] ** 2 - values["output_mean" if point == "output" else "source_dc"] ** 2)) * 1000
 
     return ac_mv("source"), ac_mv("output"), values["output_dc"] * 1000
 
 
-def measure(executable, directory, mode, rms_mv):
-    base = (FIXTURE / "stock-card.cir").read_text(encoding="ascii").split(".control", 1)[0]
+def measure(executable, directory, mode, rms_mv, module_audio):
+    fixture = "module-audio-calibration.cir" if module_audio else "stock-card.cir"
+    base = (FIXTURE / fixture).read_text(encoding="ascii").split(".control", 1)[0]
     base = base.replace("Vrec rec_interlock 0 24\n", "")
     base = base.replace("Vencode send record 0", MODE_NETS[mode])
     peak = math.sqrt(2) * rms_mv / 1000
@@ -74,10 +79,12 @@ def measure(executable, directory, mode, rms_mv):
     )
 
 
-def measure_compressor(executable, directory, band, rms_mv):
-    base = (FIXTURE / "stock-card.cir").read_text(encoding="ascii").split(".control", 1)[0]
-    base = base.replace("Vencode send record 0", MODE_NETS["direct"])
-    base = base.replace("Vrec rec_interlock 0 24\n", "", 1)
+def measure_compressor(executable, directory, band, rms_mv, isolated):
+    fixture = "band-calibration.cir" if isolated else "stock-card.cir"
+    base = (FIXTURE / fixture).read_text(encoding="ascii").split(".control", 1)[0]
+    if not isolated:
+        base = base.replace("Vrec rec_interlock 0 24\n", "")
+        base = base.replace("Vencode send record 0", MODE_NETS["direct"])
     input_node = f"b{band}_in"
     output_node = f"b{band}_out"
     peak = math.sqrt(2) * rms_mv / 1000
@@ -102,18 +109,23 @@ def main():
     parser.add_argument("--ngspice", default="ngspice")
     parser.add_argument("--mv", type=float, nargs="+", default=[3.0], help="Input generator RMS in mV")
     parser.add_argument("--compressors", action="store_true", help="Measure each band test point")
+    parser.add_argument("--isolated-bands", action="store_true",
+                        help="Use the fixed-rail compressor fixture")
+    parser.add_argument("--module-audio", action="store_true",
+                        help="Use the fixed-rail audio path and measure pin 4")
     args = parser.parse_args()
     if any(not math.isfinite(level) or level <= 0 for level in args.mv):
         parser.error("Input levels must be positive finite values.")
     csv_writer = csv.writer(sys.stdout, lineterminator="\n")
-    if args.compressors:
+    if args.compressors or args.isolated_bands:
         csv_writer.writerow(("band", "frequency_hz", "generator_mv_rms", "test_in_mv_rms",
                              "test_out_mv_rms", "test_out_dc_v", "manual_min_mv",
                              "manual_max_mv", "ac_in_published_window", "dc_in_published_window"))
         with TemporaryDirectory(prefix="cat22-band-test-") as work:
             with ThreadPoolExecutor(max_workers=4) as pool:
                 jobs = [
-                    pool.submit(measure_compressor, args.ngspice, Path(work), band, level)
+                    pool.submit(measure_compressor, args.ngspice, Path(work), band, level,
+                                args.isolated_bands)
                     for band, level in product(range(1, 5), COMPRESSOR_WINDOWS)
                 ]
                 csv_writer.writerows(job.result() for job in jobs)
@@ -123,7 +135,7 @@ def main():
                          "in_published_window"))
     with TemporaryDirectory(prefix="cat22-transfer-") as work:
         for level, mode in product(args.mv, MODE_NETS):
-            row = measure(args.ngspice, Path(work), mode, level)
+            row = measure(args.ngspice, Path(work), mode, level, args.module_audio)
             if level == 3:
                 lower, upper = EXPECTED_MV[mode]
                 csv_writer.writerow((*row, lower, upper, lower <= float(row[4]) <= upper))

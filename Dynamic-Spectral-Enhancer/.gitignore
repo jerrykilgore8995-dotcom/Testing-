@@ -2,3 +2,4 @@
 /spice/testbenches/factory-trims.inc
 /spice/testbenches/*-ac.dat
 __pycache__/
+/spice/models/band-bench-models.inc

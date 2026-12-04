@@ -1,7 +1,8 @@
 * ADC 441 common Band 1-4 compressor topology. Element suffixes are
 * the last two digits of the drawing designator (e.g. R09 is R109 in B1).
 * Every caller must provide the five AOT resistors and band-specific fixed
-* values. Model identifiers SPF321, 1N914 and SFD108 are exact part identifiers.
+* values. SPF321 and SPF321_AMP identify the two separately selected
+* JFET roles. SFD108 is the original diode identifier.
 .subckt cat22_compressor filter_out band_out mix v18 v91 v38 v32 earth
 + cv_buffer_base cv_buffer_out
 + params: trim01=0 trim02=0 trim11=0 trim12=0 trim17=0
@@ -9,13 +10,13 @@
 + r35_value=560k r36_value=20k r37_value=20k
 
 * Input buffer and dual shunt gain-control section.
-C00 filter_out q00_base 10u
+C00 filter_out input_cap_pair 10u
 R00 v91 q00_base 15k
 R01 q00_base earth {trim01}
 R02 q00_base earth {trim02}
 Q00 v18 q00_base fet_reference BC168
 R03 fet_reference earth 5.6k
-C01 q00_base attenuator_in 10u
+C01 input_cap_pair attenuator_in 10u
 R05 attenuator_in fet_reference 33k
 R06 attenuator_in first_tap 10k
 R07 first_tap j01_drain 3.3k
@@ -29,7 +30,7 @@ R11 j02_bias gate_bootstrap {trim11}
 R12 j02_bias gate_bootstrap {trim12}
 
 * Amplifier, clipper and feed-forward injection.
-J03 j03_drain second_tap j03_source SPF321
+J03 j03_drain second_tap j03_source SPF321_AMP
 R14 v18 j03_drain 15k
 Q04 q04_collector j03_drain v18 2N4058
 C03 q04_collector j03_source 330p
