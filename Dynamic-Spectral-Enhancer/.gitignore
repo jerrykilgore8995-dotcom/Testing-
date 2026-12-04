@@ -1,5 +1,5 @@
-/spice/models/approved-models.inc
-/spice/testbenches/factory-trims.inc
 /spice/testbenches/*-ac.dat
 __pycache__/
 /spice/models/band-bench-models.inc
+/spice/models/power-and-line-models.inc
+/spice/models/tone-models.inc

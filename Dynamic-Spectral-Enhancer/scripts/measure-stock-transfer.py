@@ -65,8 +65,7 @@ quit
     return ac_mv("source"), ac_mv("output"), values["output_dc"] * 1000
 
 
-def measure(executable, directory, mode, rms_mv, module_audio):
-    fixture = "module-audio-calibration.cir" if module_audio else "stock-card.cir"
+def measure(executable, directory, mode, rms_mv, fixture):
     base = (FIXTURE / fixture).read_text(encoding="ascii").split(".control", 1)[0]
     base = base.replace("Vrec rec_interlock 0 24\n", "")
     base = base.replace("Vencode send record 0", MODE_NETS[mode])
@@ -79,10 +78,9 @@ def measure(executable, directory, mode, rms_mv, module_audio):
     )
 
 
-def measure_compressor(executable, directory, band, rms_mv, isolated):
-    fixture = "band-calibration.cir" if isolated else "stock-card.cir"
+def measure_compressor(executable, directory, band, rms_mv, fixture):
     base = (FIXTURE / fixture).read_text(encoding="ascii").split(".control", 1)[0]
-    if not isolated:
+    if fixture != "band-calibration.cir":
         base = base.replace("Vrec rec_interlock 0 24\n", "")
         base = base.replace("Vencode send record 0", MODE_NETS["direct"])
     input_node = f"b{band}_in"
@@ -109,23 +107,32 @@ def main():
     parser.add_argument("--ngspice", default="ngspice")
     parser.add_argument("--mv", type=float, nargs="+", default=[3.0], help="Input generator RMS in mV")
     parser.add_argument("--compressors", action="store_true", help="Measure each band test point")
-    parser.add_argument("--isolated-bands", action="store_true",
-                        help="Use the fixed-rail compressor fixture")
-    parser.add_argument("--module-audio", action="store_true",
-                        help="Use the fixed-rail audio path and measure pin 4")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--isolated-bands", action="store_true",
+                       help="Use the fixed-rail compressor fixture")
+    scope.add_argument("--module-audio", action="store_true",
+                       help="Use the fixed-rail audio path and measure pin 4")
+    scope.add_argument("--powered-audio", action="store_true",
+                       help="Use the discrete regulator and line stage with tone disabled")
     args = parser.parse_args()
     if any(not math.isfinite(level) or level <= 0 for level in args.mv):
         parser.error("Input levels must be positive finite values.")
     csv_writer = csv.writer(sys.stdout, lineterminator="\n")
+    fixture = "stock-card.cir"
+    if args.module_audio:
+        fixture = "module-audio-calibration.cir"
+    if args.powered_audio:
+        fixture = "powered-audio.cir"
     if args.compressors or args.isolated_bands:
+        if args.isolated_bands:
+            fixture = "band-calibration.cir"
         csv_writer.writerow(("band", "frequency_hz", "generator_mv_rms", "test_in_mv_rms",
                              "test_out_mv_rms", "test_out_dc_v", "manual_min_mv",
                              "manual_max_mv", "ac_in_published_window", "dc_in_published_window"))
         with TemporaryDirectory(prefix="cat22-band-test-") as work:
             with ThreadPoolExecutor(max_workers=4) as pool:
                 jobs = [
-                    pool.submit(measure_compressor, args.ngspice, Path(work), band, level,
-                                args.isolated_bands)
+                    pool.submit(measure_compressor, args.ngspice, Path(work), band, level, fixture)
                     for band, level in product(range(1, 5), COMPRESSOR_WINDOWS)
                 ]
                 csv_writer.writerows(job.result() for job in jobs)
@@ -135,7 +142,7 @@ def main():
                          "in_published_window"))
     with TemporaryDirectory(prefix="cat22-transfer-") as work:
         for level, mode in product(args.mv, MODE_NETS):
-            row = measure(args.ngspice, Path(work), mode, level, args.module_audio)
+            row = measure(args.ngspice, Path(work), mode, level, fixture)
             if level == 3:
                 lower, upper = EXPECTED_MV[mode]
                 csv_writer.writerow((*row, lower, upper, lower <= float(row[4]) <= upper))

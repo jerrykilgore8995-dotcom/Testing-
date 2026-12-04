@@ -1,0 +1,58 @@
+Cat. 22 audio path with discrete regulator, meter stage, and line amplifier
+.include "../models/band-bench-models.inc"
+.include "../models/power-and-line-models.inc"
+.include "../models/1s920-fairchild.inc"
+.include "../stock/power-stabilizer.inc"
+.include "../stock/input-and-driver.inc"
+.include "../stock/bands.inc"
+.include "../stock/summing-and-output2.inc"
+.include "../stock/line-and-meter.inc"
+.include "powered-band-trims.inc"
+
+V24 raw 0 DC 24 AC 0
+Vtone tone_switch 0 15
+Vin src 0 DC 0 AC 1
+Rsource src input 100
+Vencode send record 0
+.options rshunt=1e12 method=gear maxord=2 reltol=0.001 vntol=2u abstol=5p
+.nodeset v(rail18)=18
+
+Xpsu raw rail18 rail10 rail91 rail38 rail32 0 0 cat22_stabilizer
+Xinput input decode output1 driver rail18 rail10 0 cat22_input_driver
+Xbands driver mix rail18 rail10 rail91 rail38 rail32 0
++ b1_in b2_in b3_in b4_in b1_out b2_out b3_out b4_out cat22_bands
+Xsum mix send tone_switch nr_override rail18 0 cat22_nr_addition
+Xoutput driver record output2_summing output2 rail18 rail10 0 cat22_output2
+Xmeter driver meter rail18 rail10 0 cat22_meter_amp trim583=47k
+* Set line driver input near the 90 mV/600 mV working level cited in Section 10.
+R7 output2 pot_top 6.8k
+RV2A pot_top line_input 15.2k
+RV2B line_input 0 4.8k
+Xline line_input pin12 rail18 0 cat22_line_amp
+C4 pin12 primary 1000u
+* AOC 369 output transformer turns ratio and 600 ohm secondary load.
+Et3 winding 0 primary 0 2
+Vsecondary winding line_output 0
+Ft3 primary 0 Vsecondary 2
+Rload line_output 0 600
+
+.control
+set wr_singlescale
+set wr_vecnames
+op
+print v(rail18) v(rail10) v(rail91) v(rail38) v(rail32) i(v24)
+print v(driver) v(pin12) v(b1_out) v(b2_out) v(b3_out) v(b4_out)
+ac dec 120 20 40000
+let pin4_db = db(v(output2)/v(input))
+let pin4_phase = 180/PI*cph(v(output2)/v(input))
+let line_db = db(v(line_output)/v(input))
+let line_phase = 180/PI*cph(v(line_output)/v(input))
+wrdata powered-audio-ac.dat pin4_db pin4_phase line_db line_phase
+alter @vin[acmag]=0
+alter @v24[acmag]=0.6
+ac lin 1 120 120
+let rail18_ripple_mv = 1000*mag(v(rail18))
+print rail18_ripple_mv
+quit
+.endc
+.end

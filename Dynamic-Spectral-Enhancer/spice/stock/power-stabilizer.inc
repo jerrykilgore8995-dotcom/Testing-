@@ -17,7 +17,7 @@ D603 thermal_diode earth 1N4148
 C601 rail18 error_emitter 10u
 C602 rail18 earth 10u
 R607 error_emitter zener_return 100
-DZD600 zener_return rail18 BZY88C6V8
+DZD600 zener_return rail18 BZY88C6V8_SELECTED
 R608 zener_return earth 4.7k
 R609 rail18 rail10 18k
 C603 rail10 earth 10u

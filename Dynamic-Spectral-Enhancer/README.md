@@ -1,35 +1,37 @@
 # Dynamic Spectral Enhancer
 
-The stock circuit transcription targets Dolby drawing ADC 441 for Cat. 22 modules with serial numbers 15000 and up. The card netlist exposes its supply, audio, control, and service test pins. It includes the four compressor circuits, summing and output stages, regulator, meter, and tone circuitry.
+The stock Cat. 22 transcription follows Dolby drawing ADC 441 for modules with serial numbers 15000 and up. See [the circuit reference](docs/reference.md) for component model sources, fitted resistor values, and the current validation results.
 
-See [circuit references and required inputs](docs/reference.md) for the exact component models and calibration values needed to enable simulation. The fixture intentionally requires a local `approved-models.inc` and `factory-trims.inc`. Both files are absent pending sourcing or characterization.
+## Reproduce the powered 850 Hz audio checks
 
-## Run the 850 Hz calibration checks
-
-The fixed-rail fixtures simulate the four analog compressor bands and the module's audio path through pin 4. They use the fitted component values saved with the fixture.
+Prepare the locally sourced models and run the Cat. 35 tests with ngspice. The powered audio fixture includes the discrete regulator, four analog compressor bands, summing stage, meter circuit, and loaded line amplifier. It holds the tone controls in their audio operating state with the oscillator outside the fixture.
 
 ```sh
-python3 scripts/prepare-band-models.py
-python3 scripts/measure-stock-transfer.py --isolated-bands
-python3 scripts/measure-stock-transfer.py --module-audio
+python3 scripts/prepare-band-models.py --with-power-and-line
+python3 scripts/measure-stock-transfer.py --powered-audio --compressors
+python3 scripts/measure-stock-transfer.py --powered-audio
+(cd spice/testbenches && ngspice -b powered-audio.cir)
+(cd spice/testbenches && ngspice -b line-calibration.cir)
 ```
 
-The measured values and acceptance windows are in [the band CSV](measurements/spice/cat35-band-calibration.csv) and [the module audio CSV](measurements/spice/cat35-module-audio.csv). The fixed-rail tests leave the separate line amplifier, tone oscillator and discrete regulator outside the measurement.
+The powered results are in the [band CSV](measurements/spice/cat35-powered-band-calibration.csv) and [module transfer CSV](measurements/spice/cat35-powered-module-audio.csv). The original fixed-rail fixtures are still available with `--isolated-bands` and `--module-audio`.
 
-## Whole-card measurement fixtures
+For transient spot checks of gain, phase, and distortion, install NumPy and run `python3 scripts/measure-powered-audio.py --frequency 100 1000`. The reference input level is 300 mV RMS. The loaded output uses the published 1:2 transformer ratio and 600 Ω termination. Transformer parasitics have yet to be characterized.
 
-After the model and trim sources are verified, run the fixtures from `spice/testbenches`.
+## Run the full stock netlist
 
 ```sh
-ngspice -b front-end-ac.cir
-ngspice -b stock-card.cir
+python3 scripts/prepare-band-models.py --full-card
+(cd spice/testbenches && ngspice -b stock-card.cir)
 ```
 
-The Python runner reproduces the service-manual signal levels using an external 850 Hz sine. Its per-band test uses an AC-coupled generator at the service pin and a Cat. 35-style AC load. It reports simulated AC and DC voltages and identifies points in the published windows.
+The full netlist passes the [band checks](measurements/spice/cat35-stock-band-calibration.csv)
+and [module transfer checks](measurements/spice/cat35-stock-module-audio.csv) with the oscillator off.
 
 ```sh
-python3 scripts/measure-stock-transfer.py
 python3 scripts/measure-stock-transfer.py --compressors
+python3 scripts/measure-stock-transfer.py
+(cd spice/testbenches && ngspice -b tone-calibration.cir)
 ```
 
-The model must pass stock validation before either modification or the C++ port.
+Full stock validation remains in progress. The recorded measurements identify which factory checks have passed. Stock validation precedes the Vocal and Boom modifications and the C++ nodal port.

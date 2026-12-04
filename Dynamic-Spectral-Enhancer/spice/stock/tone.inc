@@ -4,8 +4,8 @@
 .subckt cat22_tone driver output2_summing tone_switch nr_override tone_test record_interlock rail18 rail91 earth
 + params: trim816=0 r817_value=0
 R800 rail18 q800_base 4.7k
-R801 q800_base tone_switch 39k
-R802 tone_switch earth 47k
+R801 q800_base tone_control 39k
+R802 tone_control tone_switch 47k
 R803 q800_collector earth 330k
 R804 q800_collector q801_emitter 15.8k
 R805 rail18 q801_b2 100
@@ -47,7 +47,7 @@ C809 oscillator_out tone_test 10u
 C810 q805_collector oscillator_out 27p
 C811 driver switch_bootstrap 10u
 C812 output2_summing switch_out 10u
-D800 nr_override tone_switch 1N914
+D800 nr_override tone_control 1N914
 D801 q807_base rail18 1N914
 D802 q808_base q808_control 1S920
 D803 tone_switch d803_cathode 1N914

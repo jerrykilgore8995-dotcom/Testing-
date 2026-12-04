@@ -1,21 +1,33 @@
 Cat. 22 stock circuit measurement fixture, encode, oscillator off
-.include "../models/approved-models.inc"
-.include "factory-trims.inc"
+.include "../models/band-bench-models.inc"
+.include "../models/power-and-line-models.inc"
+.include "../models/tone-models.inc"
+.include "../models/1s920-fairchild.inc"
+.include "powered-band-trims.inc"
+.include "meter-and-tone-trims.inc"
 .include "../stock/card.inc"
 
-V24 host24 0 24
+V24 host24 0 DC 24 AC 0
 Vrec rec_interlock 0 24
 Vin src 0 DC 0 AC 1
 Rsource src input 100
 Vline_supply rail18 rail14 0
-Vline_select output2 line_input 0
+* AOC 369 output calibration network and transformer load.
+* T3 is represented by its published 1:2 ratio for electrical loading.
+R7 output2 pot_top 6.8k
+RV2A pot_top line_input 15.2k
+RV2B line_input 0 4.8k
+C4 pin12 primary 1000u
+Et3 winding 0 primary 0 2
+Vsecondary winding line_output 0
+Ft3 primary 0 Vsecondary 2
+Rload line_output 0 600
 Vencode send record 0
-Rline_load line_output 0 10k
 * Give otherwise floating series-capacitor junctions a DC leakage path.
-.options rshunt=1e12
+.options rshunt=1e12 method=gear maxord=2 reltol=0.001 vntol=2u abstol=5p
 .nodeset v(rail18)=18 v(xcard.rail10)=10
 
-Xcard input decode record send output1 output2 line_input line_output
+Xcard input decode record send output1 output2 line_input pin12
 + meter rec_interlock tone_on nr_override tone_test
 + host24 rail18 rail14 0 0
 + b1_in b2_in b3_in b4_in b1_out b2_out b3_out b4_out cat22_stock
@@ -24,13 +36,18 @@ set wr_singlescale
 set wr_vecnames
 op
 print v(rail18) v(xcard.rail10) v(xcard.rail91) v(xcard.rail38) v(xcard.rail32)
-print v(tone_on) v(nr_override) v(xcard.driver) v(line_output)
+print v(tone_on) v(nr_override) v(xcard.driver) v(pin12) i(v24)
 print v(b1_out) v(b2_out) v(b3_out) v(b4_out)
 ac dec 128 20 40k
 let card_gain = db(v(line_output)/v(input))
 let card_phase = 180/PI*cph(v(line_output)/v(input))
 wrdata stock-ac.dat card_gain card_phase
 meas ac card_1k find card_gain at=1000
+alter @vin[acmag]=0
+alter @v24[acmag]=0.6
+ac lin 1 120 120
+let rail18_ripple_mv = 1000*mag(v(rail18))
+print rail18_ripple_mv
 quit
 .endc
 .end

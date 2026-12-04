@@ -1,0 +1,31 @@
+Cat. 22 oscillator with the Cat. 35 FM override asserted
+.include "../models/band-bench-models.inc"
+.include "../models/power-and-line-models.inc"
+.include "../models/tone-models.inc"
+.include "../models/1s920-fairchild.inc"
+.include "../stock/tone.inc"
+.include "meter-and-tone-trims.inc"
+
+V18 rail18 0 18
+V91 rail91 0 9.1
+Voverride override 0 18
+Vinterlock rec 0 0
+Vdrv driver 0 8.1
+Vout2 output2_summing 0 8.5
+Vtone tone_on 0 PULSE(15 0 10m 10u 10u 1 2)
+Xtone driver output2_summing tone_on override tone_test rec rail18 rail91 0
++ cat22_tone trim816={r816} r817_value={r817}
+.options rshunt=1e12 method=gear
+
+.control
+set wr_singlescale
+set wr_vecnames
+tran 5u 360m 300m 5u
+meas tran tone_pp pp v(tone_test) from=320m to=360m
+meas tran tone_rms rms v(tone_test) from=320m to=360m
+meas tran tone_period trig v(tone_test) val=0 rise=1 td=320m targ v(tone_test) val=0 rise=2 td=320m
+meas tran multivibrator_period trig v(xtone.q803_collector) val=3 rise=1 td=320m targ v(xtone.q803_collector) val=3 rise=2 td=320m
+wrdata tone-ac.dat v(tone_test) v(xtone.q803_collector)
+quit
+.endc
+.end

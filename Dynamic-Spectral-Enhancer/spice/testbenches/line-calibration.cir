@@ -1,0 +1,22 @@
+Cat. 22 Cat. 35 independent line amplifier test
+.include "../models/band-bench-models.inc"
+.include "../models/power-and-line-models.inc"
+.include "../stock/line-and-meter.inc"
+
+Vline_rail line18 0 18
+* Reproduce the Cat. 35 300 mV RMS line amplifier input.
+Vline pin11 0 dc 0 ac 1 sin(0 424.264m 850)
+Xline pin11 pin12 line18 0 cat22_line_amp
+* Cat. 35 detector presents a DC-blocked AC input of about 4.99 kOhm.
+Ctester pin12 tester 10u
+Rtester tester 0 4.99k
+
+.control
+op
+print v(pin12)
+tran 10u 350m 0 10u
+let ac_out = v(pin12) - v(pin12)[0]
+meas tran line_rms rms ac_out from=310m to=350m
+quit
+.endc
+.end
