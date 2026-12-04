@@ -70,6 +70,28 @@ python3 scripts/capture-bounded-program.py captures --program shape-steps
 python3 scripts/fit-bounded-bands.py bounded-ac.csv captures ShapeProfile.h --training-extra drive-bass drive-bright shape-steps --balance-levels
 ```
 
+The band 4 spectral fit uses two 256-tap filters derived from the measured band 4 transfer. It fits the remaining upper-band Norton current using the ratio of rectified high- and low-band detector probes. The fitting tool limits the omitted impulse tail to 0.1% of the absolute tap sum. The correction tapers out of the 3 kHz region. Profiles generated without this fit produced sample-identical output in the compatibility check.
+
+The 10 kHz comb pairs in all three modes calibrate this candidate. A new Stock pair with 11.5 kHz as the boosted tone stays outside calibration, along with the program holdouts.
+
+| Driven Stock test | SPICE band 4 change | Shape fit | Spectral fit |
+| --- | ---: | ---: | ---: |
+| 10 kHz boost, measured at 3 kHz | −3.71 dB | −3.73 dB | −3.73 dB |
+| 10 kHz boost, measured at 10 kHz | +3.20 dB | +2.28 dB | +2.87 dB |
+| 11.5 kHz boost, measured at 3 kHz | −4.55 dB | −4.02 dB | −4.03 dB |
+| 11.5 kHz boost, measured at 11.5 kHz | +2.52 dB | +1.99 dB | +2.60 dB |
+
+The calibrated candidate passes band 4's gain, phase and response-change limits at 3 kHz and 10 kHz in the original pair. In the independent pair, it passes at 11.5 kHz and misses the relative response-change limit at 3 kHz with a 0.52 dB error. The driven 10 kHz bright line spectrum outside the input tones is 0.49% versus 1.56% in SPICE. The full fidelity gate remains open.
+
+```sh
+python3 scripts/capture-bounded-program.py captures --program comb-flat-quiet comb-bright-quiet comb-flat-driven comb-bright-driven
+python3 scripts/capture-bounded-program.py captures --mode encode --program comb-flat-quiet-11500 comb-bright-quiet-11500 comb-flat-driven-11500 comb-bright-driven-11500
+python3 scripts/fit-bounded-bands.py bounded-ac.csv captures Band4Profile.h --training-extra drive-bass drive-bright shape-steps --balance-levels --bias-reference percussive --band4-spectral-fit --band4-extra comb-flat-quiet comb-bright-quiet comb-flat-driven comb-bright-driven
+python3 scripts/compare-bounded-comb.py build-bounded/Cat22BoundedRender captures bounded-ac.csv --mode encode --boost-frequency 11500 > band4-holdout.csv
+```
+
+The Linux VST3 built with this profile passed 47 SDK validator tests. Three 44.1 kHz stereo host runs at 512 frames per block peaked at 6.50 ms, 4.73 ms, and 7.91 ms. These measurements cover this Linux validation host.
+
 ## Host test
 
 Passing `-DCAT22_VST3_SDK=/path/to/vst3sdk` enables the validation VST3 and its host stress executable. The Linux build passed 47 SDK validator tests. In four 44.1 kHz stereo runs of 192 blocks, each with 512 frames and all three modes, the largest measured block was 10.49 ms. Median block time ranged from 3.30 to 5.09 ms. The build reports 128 samples of filter delay. All mode detector histories run continuously and only audible modes compute their output convolutions.

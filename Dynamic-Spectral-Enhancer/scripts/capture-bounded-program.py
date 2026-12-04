@@ -11,7 +11,8 @@ import math
 import numpy as np
 from scipy.signal import firwin, resample_poly
 
-from ideal_audio import BAND_CONTROLS, BAND_OUTPUTS, COMB_TONES, MIX_RESISTORS, PROCESSING, make_deck, run_spice
+from ideal_audio import (BAND_CONTROLS, BAND_OUTPUTS, COMB_TONES, COMB_TOPS, MIX_RESISTORS, PROCESSING,
+                         comb_program, make_deck, run_spice)
 
 
 RATE = 44100
@@ -42,10 +43,11 @@ SIGNALS = {
 }
 DEFAULT_PROGRAMS = tuple(SIGNALS)
 SIGNALS["shape-steps"] = ([], [], 0, 0)
-for label, level in (("quiet", -42), ("driven", -30)):
-    for kind, high_boost in (("flat", 0), ("bright", 6)):
-        tones = [(hz, level + (high_boost if hz == 10000 else 0)) for hz in COMB_TONES]
-        SIGNALS[f"comb-{kind}-{label}"] = (tones, [], 0, 0)
+for top in COMB_TOPS:
+    for label, level in (("quiet", -42), ("driven", -30)):
+        for kind, high_boost in (("flat", 0), ("bright", 6)):
+            tones = [(hz, level) for hz in COMB_TONES[:-1]] + [(top, level + high_boost)]
+            SIGNALS[comb_program(kind, label, top)] = (tones, [], 0, 0)
 
 
 def expression(name):

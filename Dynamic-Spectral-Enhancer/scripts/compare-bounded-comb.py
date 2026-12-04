@@ -11,7 +11,7 @@ import sys
 import numpy as np
 from scipy.interpolate import PchipInterpolator
 
-from ideal_audio import COMB_TONES, PROCESSING
+from ideal_audio import COMB_TONES, COMB_TOPS, PROCESSING, comb_program
 
 
 RATE = 44100
@@ -19,32 +19,32 @@ FIRST = round(.55 * RATE)
 LAST = round(.75 * RATE)
 
 
-def coefficients(waveform):
-    phase = np.exp(-2j*np.pi*np.outer(np.arange(FIRST, LAST) / RATE, COMB_TONES))
+def coefficients(waveform, tones):
+    phase = np.exp(-2j*np.pi*np.outer(np.arange(FIRST, LAST) / RATE, tones))
     return 2 * waveform[..., FIRST:LAST] @ phase / (LAST - FIRST)
 
 
-def noncarrier_pct(waveform):
+def noncarrier_pct(waveform, tones):
     spectrum = np.fft.rfft(waveform[FIRST:LAST])
-    indices = np.rint(np.asarray(COMB_TONES) * (LAST - FIRST) / RATE).astype(int)
+    indices = np.rint(np.asarray(tones) * (LAST - FIRST) / RATE).astype(int)
     carriers = np.linalg.norm(spectrum[indices])
     spectrum[indices] = 0
     spectrum[0] = 0
     return 100 * np.linalg.norm(spectrum) / carriers
 
 
-def load(renderer, directory, mode, variant, level, admittance, mix_to_line):
-    path = directory / f"{mode}-comb-{variant}-{level}.npz"
+def load(renderer, directory, mode, variant, level, tones, admittance, mix_to_line):
+    path = directory / f"{mode}-{comb_program(variant, level, tones[-1])}.npz"
     with np.load(path) as reference:
         if int(reference["rate"]) != RATE or len(reference["stimulus"]) < LAST:
             raise ValueError(f"Invalid capture duration or rate in {path}")
         source = reference["stimulus"]
-        raw_current = coefficients(reference["band_current"])
+        raw_current = coefficients(reference["band_current"], tones)
         # Subtract the current that flows back from the shared summing
         # node using the same admittance used by the bounded fitting tool.
-        norton = raw_current + admittance * coefficients(reference["mix"])
+        norton = raw_current + admittance * coefficients(reference["mix"], tones)
         spice_line = reference["line"]
-        spice = np.vstack((coefficients(spice_line), mix_to_line * norton))
+        spice = np.vstack((coefficients(spice_line, tones), mix_to_line * norton))
         controls = reference["control_voltage"][:, FIRST:LAST].mean(axis=1)
     result = subprocess.run([renderer, str(PROCESSING.index(mode)), "--branches"],
                             input="\n".join(map(str, source)), text=True, capture_output=True,
@@ -55,8 +55,8 @@ def load(renderer, directory, mode, variant, level, admittance, mix_to_line):
     if model.shape != (5, len(source)) or not np.isfinite(model).all() or model.shape[1] - delay < LAST:
         raise ValueError(f"Invalid bounded trace for {path}")
     model = model[:, delay:]
-    spectrum = noncarrier_pct(spice_line), noncarrier_pct(model[0])
-    return coefficients(source), spice, coefficients(model), controls, raw_current, spectrum
+    spectrum = noncarrier_pct(spice_line, tones), noncarrier_pct(model[0], tones)
+    return coefficients(source, tones), spice, coefficients(model, tones), controls, raw_current, spectrum
 
 
 def change(flat, bright, minimum):
@@ -65,35 +65,35 @@ def change(flat, bright, minimum):
     return 20 * np.log10(abs(bright / flat))
 
 
-def transfer(table, mode):
+def transfer(table, mode, tones):
     data = table[table["mode"] == mode]
     if not len(data):
         raise ValueError(f"Missing AC reference for {mode}")
 
     def sample(prefix):
         return np.array([
-            PchipInterpolator(data["frequency_hz"], data[f"{prefix}{i}_real"])(COMB_TONES)
-            + 1j * PchipInterpolator(data["frequency_hz"], data[f"{prefix}{i}_imag"])(COMB_TONES)
+            PchipInterpolator(data["frequency_hz"], data[f"{prefix}{i}_real"])(tones)
+            + 1j * PchipInterpolator(data["frequency_hz"], data[f"{prefix}{i}_imag"])(tones)
             for i in range(1, 5)])
 
     currents = sample("current")
     outputs = sample("band")
     # Infer the common gain from Norton current to line voltage, choosing
     # the branch with the best numerical signal at each frequency.
-    column = np.arange(len(COMB_TONES))
+    column = np.arange(len(tones))
     branch = abs(currents).argmax(axis=0)
     return sample("admittance"), outputs[branch, column] / currents[branch, column]
 
 
-def compare(renderer, directory, mode, level, ac):
-    admittance, mix_to_line = transfer(ac, mode)
+def compare(renderer, directory, mode, level, ac, tones):
+    admittance, mix_to_line = transfer(ac, mode, tones)
     flat_source, flat_spice, flat_model, flat_control, flat_current, flat_spectrum = load(
-        renderer, directory, mode, "flat", level, admittance, mix_to_line)
+        renderer, directory, mode, "flat", level, tones, admittance, mix_to_line)
     bright_source, bright_spice, bright_model, bright_control, bright_current, bright_spectrum = load(
-        renderer, directory, mode, "bright", level, admittance, mix_to_line)
-    for j, hz in enumerate(COMB_TONES):
+        renderer, directory, mode, "bright", level, tones, admittance, mix_to_line)
+    for j, hz in enumerate(tones):
         input_change = change(flat_source[j], bright_source[j], 1e-9)
-        expected = 6 if hz == 10000 else 0
+        expected = 6 if hz == tones[-1] else 0
         if input_change is None or abs(input_change - expected) > .03:
             raise ValueError(f"Unexpected input change at {hz} Hz in {mode} {level}: {input_change}")
         for row, name in enumerate(("line", "band1", "band2", "band3", "band4")):
@@ -126,6 +126,7 @@ def main():
     parser.add_argument("ac", type=Path, help="CSV from extract-bounded-linear.py")
     parser.add_argument("--mode", nargs="+", choices=PROCESSING, default=PROCESSING)
     parser.add_argument("--level", nargs="+", choices=("quiet", "driven"), default=("quiet", "driven"))
+    parser.add_argument("--boost-frequency", type=int, choices=COMB_TOPS, default=COMB_TONES[-1])
     args = parser.parse_args()
     ac = np.genfromtxt(args.ac, names=True, delimiter=",", dtype=None, encoding="utf-8")
     writer = csv.writer(sys.stdout, lineterminator="\n")
@@ -137,9 +138,10 @@ def main():
                      "spice_bright_noncarrier_pct", "bounded_bright_noncarrier_pct",
                      "passed"))
     failed = False
+    tones = (*COMB_TONES[:-1], args.boost_frequency)
     for mode in args.mode:
         for level in args.level:
-            for row in compare(str(args.renderer.resolve()), args.captures, mode, level, ac):
+            for row in compare(str(args.renderer.resolve()), args.captures, mode, level, ac, tones):
                 writer.writerow(row)
                 failed |= row[-1] == 0
             sys.stdout.flush()

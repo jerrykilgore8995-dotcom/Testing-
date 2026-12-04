@@ -10,6 +10,7 @@ from scipy.interpolate import PchipInterpolator
 from scipy.optimize import lsq_linear
 
 from ideal_audio import PROCESSING
+from band4_spectral_fit import CONTEXT_SECONDS, SPECTRAL_TAPS, fit as fit_band4_spectral, spectral_context
 
 
 RATE = 44100
@@ -143,7 +144,7 @@ def drive(model, settings):
     return result
 
 
-def emit_header(path, tap_banks, coefficients):
+def emit_header(path, tap_banks, coefficients, spectral_band4=()):
     def initializer(value):
         if isinstance(value, (list, tuple, np.ndarray)):
             return "{" + ", ".join(map(initializer, value)) + "}"
@@ -161,7 +162,16 @@ def emit_header(path, tap_banks, coefficients):
         for settings in coefficients:
             print("    " + initializer([[attack, release, *gain] for attack, release, gain in settings]) + ",",
                   file=out)
-        print("};\n}", file=out)
+        print("};", file=out)
+        if spectral_band4:
+            print("#define CAT22_BAND4_SPECTRAL_FIT 1", file=out)
+            smoothing = -np.expm1(-1 / (CONTEXT_SECONDS * RATE))
+            print(f"inline constexpr double band4Smoothing = {smoothing:.16e};", file=out)
+            print(f"inline constexpr double band4SpectralKernels[3][2][{SPECTRAL_TAPS}] = "
+                  + initializer([bank for bank, _ in spectral_band4]) + ";", file=out)
+            print("inline constexpr double band4SpectralWeights[3][4][knots] = "
+                  + initializer([fit for _, fit in spectral_band4]) + ";", file=out)
+        print("}", file=out)
 
 
 def main():
@@ -173,23 +183,50 @@ def main():
     parser.add_argument("--balance-levels", action="store_true")
     parser.add_argument("--bias-reference", metavar="PROGRAM",
                         help="Use the silent opening of this SPICE program as the circuit bias")
+    parser.add_argument("--band4-spectral-fit", action="store_true",
+                        help="Fit the upper band 4 Norton-current residual across spectral balances")
+    parser.add_argument("--band4-extra", nargs="*", default=(),
+                        help="Additional training captures for the band 4 residual only")
     args = parser.parse_args()
+    if args.band4_extra and not args.band4_spectral_fit:
+        parser.error("--band4-extra requires --band4-spectral-fit")
     archive = np.genfromtxt(args.ac, names=True, delimiter=",", dtype=None, encoding="utf-8")
     taps = [profile(archive, mode) for mode in PROCESSING]
     modes = []
+    spectral = []
     for mode, bank in zip(PROCESSING, taps, strict=True):
         bias = quiescent_bias(args.captures / f"{mode}-{args.bias_reference}.npz") if args.bias_reference else None
-        programs = [load_program(args.captures / f"{mode}-{case}.npz", bank, bias)
-                    for case in (*FIT_CASES, *args.training_extra)]
+        paths = [args.captures / f"{mode}-{case}.npz" for case in (*FIT_CASES, *args.training_extra)]
+        programs = [load_program(path, bank, bias) for path in paths]
         settings = [fit_gain(programs, band, args.balance_levels) for band in range(4)]
         modes.append(settings)
+        if args.band4_spectral_fit:
+            extra_paths = [args.captures / f"{mode}-{case}.npz" for case in args.band4_extra]
+            extra = [load_program(path, bank, bias) for path in extra_paths]
+            stimuli = []
+            for path in paths + extra_paths:
+                with np.load(path) as wave:
+                    stimuli.append(wave["stimulus"])
+            spectral.append(fit_band4_spectral(archive[archive["mode"] == mode], programs + extra, stimuli,
+                                               settings[3], kernel, features, RATE, SETTLING, DELAY))
         for case in HOLDOUTS:
-            model, _, measured = load_program(args.captures / f"{mode}-{case}.npz", bank, bias)
+            path = args.captures / f"{mode}-{case}.npz"
+            model, _, measured = load_program(path, bank, bias)
             prediction = drive(model, settings)
+            if args.band4_spectral_fit:
+                filters, weights = spectral[-1]
+                with np.load(path) as wave:
+                    source = wave["stimulus"]
+                perturbed = signal.fftconvolve(source[None, :], filters, axes=1)[:, :len(source)]
+                stencil = features(model[8], *settings[3][:2])
+                gains = weights @ stencil.T
+                context = spectral_context(model, RATE)
+                prediction += perturbed[0] * (gains[0] + context*gains[1])
+                prediction += perturbed[1] * (gains[2] + context*gains[3])
             idx = slice(SETTLING, -DELAY)
             relative = np.linalg.norm(prediction[idx] - measured[idx]) / np.linalg.norm(measured[idx])
             print(f"{mode},{case},{100 * relative:.6f}", flush=True)
-    emit_header(args.output, taps, modes)
+    emit_header(args.output, taps, modes, spectral)
 
 
 if __name__ == "__main__":

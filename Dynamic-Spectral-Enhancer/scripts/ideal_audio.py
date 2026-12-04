@@ -16,6 +16,12 @@ MIX_RESISTORS = {
 BAND_OUTPUTS = tuple(f"b{i}_out" for i in range(1, 5))
 BAND_CONTROLS = tuple(f"xbands.b{i}_cv_out" for i in range(1, 5))
 COMB_TONES = (100, 250, 500, 1000, 2000, 3000, 5000, 7500, 10000)
+COMB_TOPS = (10000, 11500)
+
+
+def comb_program(variant, level, top):
+    suffix = "" if top == COMB_TONES[-1] else f"-{top}"
+    return f"comb-{variant}-{level}{suffix}"
 
 
 def make_deck(mode):
