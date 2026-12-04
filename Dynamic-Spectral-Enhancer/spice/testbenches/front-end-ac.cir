@@ -1,0 +1,34 @@
+Cat. 22 ADC 441 front-end development fixture
+.include "../models/front-end-models.inc"
+.include "../stock/input-and-driver.inc"
+.include "../stock/band4-filter.inc"
+.include "../stock/band3-filter.inc"
+
+* Only these stages are present. Ideal rail fixtures are replaced by the
+* stabilizer for whole-card tests. Source resistance is a fixture choice.
+V18 rail18 0 18
+V10 rail10 0 10
+Vin src 0 DC 0 AC 1
+Rsource src input 100
+Xinput input decode output1 driver rail18 rail10 0 cat22_input_driver
+Xfilter driver b4_test_in b4_filter_out rail18 rail10 0 cat22_band4_filter
+Xband3 driver b3_test_in b3_filter_out rail18 rail10 0 cat22_band3_filter
+.control
+set wr_singlescale
+set wr_vecnames
+op
+print v(driver) v(b4_filter_out) v(xinput.lpf_out) v(xinput.q500_base) v(xinput.q520_base)
+ac dec 160 10 1meg
+let front_gain = db(v(output1)/v(input))
+let front_phase = 180/PI*cph(v(output1)/v(input))
+let band4_gain = db(v(b4_filter_out)/v(driver))
+let band4_phase = 180/PI*cph(v(b4_filter_out)/v(driver))
+let band3_gain = db(v(b3_filter_out)/v(driver))
+let band3_phase = 180/PI*cph(v(b3_filter_out)/v(driver))
+wrdata front-end-ac.dat front_gain front_phase band3_gain band3_phase band4_gain band4_phase
+meas ac front_1k find front_gain at=1000
+let front_cutoff_response = front_gain - front_1k
+meas ac front_corner when front_cutoff_response=-3 fall=1
+quit
+.endc
+.end
