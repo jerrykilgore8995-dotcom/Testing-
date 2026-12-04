@@ -42,16 +42,29 @@ inline Jet operator/(Jet a, Jet b) {
     return {value, (a.x - value * b.x) * inverse, (a.y - value * b.y) * inverse};
 }
 
+inline double valueOf(double a) noexcept { return a; }
+inline double valueOf(Jet a) noexcept { return a.v; }
+
+inline double power(double a, double exponent) {
+    return exponent == 0.5 ? std::sqrt(a) : std::pow(a, exponent);
+}
+
 inline Jet power(Jet a, double exponent) {
-    const double value = std::pow(a.v, exponent);
+    const double value = power(a.v, exponent);
     const double derivative = exponent * value / a.v;
     return {value, derivative * a.x, derivative * a.y};
+}
+
+inline constexpr double exp38 = 3.1855931757113756e16;
+
+inline double expLimited(double a) {
+    return a > 38.0 ? exp38 * (a - 37.0) : std::exp(a);
 }
 
 inline Jet expLimited(Jet a) {
     // Linear continuation prevents overflow during trial Newton steps.
     if (a.v > 38.0)
-        return std::exp(38.0) * (a - 37.0);
+        return exp38 * (a - 37.0);
     const double value = std::exp(a.v);
     return {value, value * a.x, value * a.y};
 }
@@ -59,76 +72,83 @@ inline Jet expLimited(Jet a) {
 inline constexpr double thermalVoltage = 0.025864925786;
 
 // SPICE reverse-bias continuation avoids an exponential dead zone.
-inline Jet junction(Jet voltage, double is, double n = 1.0) {
+template<class Number>
+Number junction(Number voltage, double is, double n = 1.0) {
     if (is == 0.0)
         return 0.0;
-    Jet scaled = voltage / (thermalVoltage * n);
-    if (scaled.v < -3.0) {
-        Jet inverse = -3.0 / (2.718281828459045 * scaled);
+    const Number scaled = voltage / (thermalVoltage * n);
+    if (valueOf(scaled) < -3.0) {
+        const Number inverse = -3.0 / (2.718281828459045 * scaled);
         return -is * (1.0 + inverse * inverse * inverse);
     }
     return is * (expLimited(scaled) - 1.0);
 }
 
-inline Jet depletion(Jet v, double c, double potential, double m, double fc) {
+template<class Number>
+Number depletion(Number v, double c, double potential, double m, double fc) {
     if (c == 0.0)
         return 0.0;
     const double knee = fc * potential;
     const double exponent = 1.0 - m;
-    if (v.v < knee)
+    if (valueOf(v) < knee)
         return c * potential / exponent * (1.0 - power(1.0 - v / potential, exponent));
     const double factor = std::pow(1.0 - fc, -m);
     const double charge = c * potential / exponent * (1.0 - (1.0 - fc) * factor);
-    const Jet delta = v - knee;
+    const Number delta = v - knee;
     return charge + c * factor * delta * (1.0 + (m / (2.0 * (potential - knee))) * delta);
 }
 
+template<class Number>
 struct Bipolar {
-    Jet ce, be, bc, qe, qc;
+    Number ce, be, bc, qe, qc;
 };
 
-inline Bipolar bipolar(const deck::BjtModel& p, Jet vbe, Jet vbc) {
-    const Jet forward = junction(vbe, p.is, p.nf);
-    const Jet reverse = junction(vbc, p.is, p.nr);
-    Jet early = 1.0;
+template<class Number>
+Bipolar<Number> bipolar(const deck::BjtModel& p, Number vbe, Number vbc) {
+    const Number forward = junction(vbe, p.is, p.nf);
+    const Number reverse = junction(vbc, p.is, p.nr);
+    Number early = 1.0;
     if (p.vaf != 0.0)
         early = early - vbc / p.vaf;
     if (p.var != 0.0)
         early = early - vbe / p.var;
-    if (early.v < 0.05)
+    if (valueOf(early) < 0.05)
         early = 0.05;
 
-    Jet injection = 1.0;
+    Number injection = 1.0;
     if (p.ikf != 0.0)
         injection = injection + 4.0 * forward / p.ikf;
     if (p.ikr != 0.0)
         injection = injection + 4.0 * reverse / p.ikr;
-    Jet baseCharge = 0.5 * (1.0 + power(injection.v > 1.0 ? injection : Jet(1.0), p.nk)) / early;
-    Jet transit = p.tf;
-    if (p.xtf != 0.0 && vbe.v > 0.0 && forward.v > 0.0) {
-        const Jet ratio = p.itf != 0.0 ? forward / (forward + p.itf) : Jet(1.0);
-        const Jet modulation = p.vtf != 0.0 ? expLimited(vbc / (1.44 * p.vtf)) : Jet(1.0);
+    const Number highInjection = valueOf(injection) > 1.0 ? power(injection, p.nk) : Number(1.0);
+    const Number inverseBaseCharge = 2.0 * early / (1.0 + highInjection);
+    Number transit = p.tf;
+    if (p.xtf != 0.0 && valueOf(vbe) > 0.0 && valueOf(forward) > 0.0) {
+        const Number ratio = p.itf != 0.0 ? forward / (forward + p.itf) : Number(1.0);
+        const Number modulation = p.vtf != 0.0 ? expLimited(vbc / (1.44 * p.vtf)) : Number(1.0);
         transit = transit * (1.0 + p.xtf * modulation * ratio * ratio);
     }
-    return {(forward - reverse) / baseCharge,
+    return {(forward - reverse) * inverseBaseCharge,
             forward / p.bf + junction(vbe, p.ise, p.ne),
             reverse / p.br + junction(vbc, p.isc, p.nc),
-            depletion(vbe, p.cje, p.vje, p.mje, p.fc) + transit * forward / baseCharge,
+            depletion(vbe, p.cje, p.vje, p.mje, p.fc) + transit * forward * inverseBaseCharge,
             depletion(vbc, p.xcjc * p.cjc, p.vjc, p.mjc, p.fc) + p.tr * reverse};
 }
 
+template<class Number>
 struct FieldEffect {
-    Jet ds, gs, gd, qs, qd;
+    Number ds, gs, gd, qs, qd;
 };
 
-inline FieldEffect fieldEffect(const deck::FetModel& p, Jet vgs, Jet vgd) {
-    const Jet vds = vgs - vgd;
-    const bool forward = vds.v >= 0.0;
-    const Jet drain = forward ? vds : -vds;
-    const Jet overdrive = (forward ? vgs : vgd) - p.vto;
-    Jet channel = 0.0;
-    if (overdrive.v > 0.0) {
-        const Jet linear = drain.v < overdrive.v ? drain : overdrive;
+template<class Number>
+FieldEffect<Number> fieldEffect(const deck::FetModel& p, Number vgs, Number vgd) {
+    const Number vds = vgs - vgd;
+    const bool forward = valueOf(vds) >= 0.0;
+    const Number drain = forward ? vds : -vds;
+    const Number overdrive = (forward ? vgs : vgd) - p.vto;
+    Number channel = 0.0;
+    if (valueOf(overdrive) > 0.0) {
+        const Number linear = valueOf(drain) < valueOf(overdrive) ? drain : overdrive;
         channel = (forward ? p.beta : -p.beta) * (1.0 + p.lambda * drain) *
                   linear * (2.0 * overdrive - linear);
     }
@@ -137,17 +157,19 @@ inline FieldEffect fieldEffect(const deck::FetModel& p, Jet vgs, Jet vgd) {
             depletion(vgd, p.cgd, p.pb, 0.5, p.fc)};
 }
 
-struct JunctionDiode { Jet current, charge; };
+template<class Number>
+struct JunctionDiode { Number current, charge; };
 
-inline JunctionDiode diode(const deck::DiodeModel& p, Jet voltage) {
-    Jet current = junction(voltage, p.is, p.n);
-    if (p.ikf > 0.0 && current.v > 0.0) {
-        const Jet root = power(current / p.ikf, 0.5);
+template<class Number>
+JunctionDiode<Number> diode(const deck::DiodeModel& p, Number voltage) {
+    Number current = junction(voltage, p.is, p.n);
+    if (p.ikf > 0.0 && valueOf(current) > 0.0) {
+        const Number root = power(current / p.ikf, 0.5);
         current = current / (1.0 + root);
     }
     current = current + junction(voltage, p.isr, p.nr);
-    if (p.bv > 0.0 && voltage.v < -p.bv + 1.0) {
-        const Jet breakdown = (-voltage - p.bv) / (p.n * thermalVoltage);
+    if (p.bv > 0.0 && valueOf(voltage) < -p.bv + 1.0) {
+        const Number breakdown = (-voltage - p.bv) / (p.n * thermalVoltage);
         current = current - p.ibv * expLimited(breakdown);
     }
     return {current, depletion(voltage, p.cjo, std::min(p.vj, 2.0), p.m, p.fc) + p.tt * current};

@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
         std::cerr << " block_p50_ms=" << blockTime[blockTime.size() / 2]
                   << " block_p99_ms=" << blockTime[static_cast<std::size_t>(std::ceil(0.99 * blockTime.size())) - 1]
                   << " block_max_ms=" << blockTime.back();
-    std::cerr << '\n';
+    std::cerr << " factorizations=" << circuit.factorizations() << '\n';
     std::cout << std::setprecision(12) << "seconds,source_v,input_v,pin4_v,line_v\n";
     for (int i = 0; i < samples; ++i)
         std::cout << static_cast<double>(i) / rate << ',' << source[i] << ','

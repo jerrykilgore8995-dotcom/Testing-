@@ -22,6 +22,7 @@ public:
     std::array<double, 4> bandCurrents() const noexcept;
     unsigned failures() const noexcept;
     unsigned iterations() const noexcept;
+    unsigned factorizations() const noexcept;
 
 private:
     struct State;
