@@ -45,7 +45,9 @@ The separate Cat. 35 line amplifier fixture measures 1.986 V RMS and 8.480 V DC 
 
 The full netlist settles at 17.857 V and passes all 12 850 Hz band AC checks and their DC reads. The 3 mV transfer gives 15.433 mV in encode, 5.018 mV in direct and 1.634 mV in decode. These checks use an external sine. The tone circuit remains installed and loads the supply. Under the same 120 Hz stimulus used with the powered fixture, the full netlist gives 0.545 mV on the regulated rail, above the 0.400 mV limit.
 
-The separate enabled-tone bench with FM held off measures 169.6 mV RMS at pin A versus the published 290–310 mV window. The waveform shows irregular periods in the measurement window. It has yet to reproduce the specified 850 Hz tone, and the FM and meter adjustments remain unverified. The checked-in 100 Hz and 1 kHz harmonic spot checks use the powered audio fixture. Full-level frequency, phase and THD specifications remain open.
+With a 300 mV RMS external 850 Hz source in direct mode and a 4.99 kΩ meter load, the full stock card measures 300.652 mV RMS at pin 6, 501.765 mV RMS at pin 4, and 1.849 V RMS at the meter output. These meet the corresponding Cat. 35 AC windows with the external source. The switched Dolby Tone and meter response under its internal stimulus are still open.
+
+The separate enabled-tone bench with FM held off measures 169.6 mV RMS at pin A versus the published 290–310 mV window. The waveform shows irregular periods in the measurement window. It has yet to reproduce the specified 850 Hz tone, and the FM adjustment remains unverified. The checked-in 100 Hz and 1 kHz harmonic spot checks use the powered audio fixture. Full-level frequency, phase and THD specifications remain open.
 
 ## Circuit checks
 
