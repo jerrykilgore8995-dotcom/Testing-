@@ -8,6 +8,13 @@ from tempfile import TemporaryDirectory
 BENCH = Path(__file__).resolve().parent.parent / "spice/testbenches"
 PROCESSING = ("encode", "vocal", "boom")
 MODES = (*PROCESSING, "direct", "decode")
+MIX_RESISTORS = {
+    "encode": (11000, 11300, 8870, 9530),
+    "vocal": (1e15, 1e15, 8870, 9530),
+    "boom": (11000, 11300, 1e15, 1e15),
+}
+BAND_OUTPUTS = tuple(f"b{i}_out" for i in range(1, 5))
+BAND_CONTROLS = tuple(f"xbands.b{i}_cv_out" for i in range(1, 5))
 
 
 def make_deck(mode):

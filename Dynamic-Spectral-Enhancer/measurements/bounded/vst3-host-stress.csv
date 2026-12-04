@@ -1,0 +1,2 @@
+sample_rate_hz,frames,channels,blocks,p50_ms,p99_ms,max_ms,peak,latency_samples
+44100,512,2,192,5.09056,8.64633,8.65163,2.174,128

@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Fit branch dynamics to offline SPICE current and detector waveforms."""
+
+import argparse
+from pathlib import Path
+
+import numpy as np
+from scipy import signal
+from scipy.interpolate import PchipInterpolator
+from scipy.optimize import lsq_linear
+
+from ideal_audio import PROCESSING
+
+
+RATE = 44100
+DELAY = 128
+TAPS = 1024
+KNOTS = np.arange(-78., 13., 6.)
+SETTLING = 2048
+FIT_CASES = ("bass-step", "vocal-step", "bright-step", "dense")
+HOLDOUTS = ("holdout", "percussive")
+
+
+def kernel(frequencies, transfer):
+    size = 16384
+    target = np.fft.rfftfreq(size, 1 / RATE)
+    f = np.r_[0, frequencies]
+    h = np.r_[0, transfer]
+    h = PchipInterpolator(f, h.real)(target) + 1j * PchipInterpolator(f, h.imag)(target)
+    edge = target >= 20000
+    h[edge] *= (1 + np.cos(np.pi * (target[edge] - 20000) / (RATE / 2 - 20000))) / 2
+    impulse = np.roll(np.fft.irfft(h), DELAY)[:TAPS]
+    # Fade only the far tail. The reconstruction delay leaves the leading
+    # portion available for actual measured in-band phase correction.
+    impulse[-128:] *= (1 + np.cos(np.linspace(0, np.pi, 128))) / 2
+    return impulse
+
+
+def profile(archive, mode):
+    table = archive[archive["mode"] == mode]
+    if not len(table):
+        raise ValueError(f"No SPICE AC transfer for {mode}")
+    names = ("direct", *(f"band{i}" for i in range(1, 5)),
+             *(f"detector{i}" for i in range(1, 5)), *(f"current{i}" for i in range(1, 5)),
+             *(f"admittance{i}" for i in range(1, 5)))
+    transfer = [table[f"{name}_real"] + 1j*table[f"{name}_imag"] for name in names]
+    # The second response per branch is its quadrature component. It lets
+    # the fit preserve measured phase movement as the feedback bias changes.
+    transfer.extend(1j*curve for curve in transfer[1:5] + transfer[9:13])
+    return np.stack([kernel(table["frequency_hz"], h) for h in transfer])
+
+
+def features(probe, attack, release):
+    positive = np.maximum(probe, 0)
+    # The physical rectifier has two arms. The DC-free audio probe is
+    # available as a small-signal SPICE transfer for each branch.
+    envelope = np.abs(probe) + .25 * positive
+    a = np.exp(-1 / (RATE * attack))
+    r = np.exp(-1 / (RATE * release))
+    fast = signal.lfilter([1-a], [1, -a], envelope)
+    slow = signal.lfilter([1-r], [1, -r], envelope)
+    log_env = 20 * np.log10(np.maximum(np.maximum(fast, slow), 1e-8))
+    return np.maximum(0, 1 - abs(log_env[:, None].clip(KNOTS[0], KNOTS[-1]) - KNOTS) / 6)
+
+
+def aligned(wave):
+    return np.pad(wave[..., :-DELAY], [(0, 0)] * (wave.ndim - 1) + [(DELAY, 0)])
+
+
+def load_program(path, taps):
+    with np.load(path) as wave:
+        stimulus = wave["stimulus"]
+        measured = aligned(wave["band_current"] - wave["band_current"][:, 1024:1536].mean(axis=1)[:, None])
+        line = aligned(wave["line"] - wave["line"][1024:1536].mean())
+        mix = wave["mix"] - wave["mix"][1024:1536].mean()
+    measured += signal.fftconvolve(mix[None, :], taps[13:17], axes=-1)[:, :len(stimulus)]
+    model = signal.fftconvolve(stimulus[None, :], taps, axes=-1)[:, :len(stimulus)]
+    return model, measured, line
+
+
+def fit_gain(programs, band, balance_levels):
+    channels = [(model[5+band], model[9+band], model[21+band], measured[band])
+                for model, measured, _ in programs]
+    count = len(KNOTS)
+    default = np.r_[np.ones(count), np.zeros(count)]
+    if all(np.max(abs(y)) < 1e-10 for *_, y in channels):
+        return .01, .1, default
+    best = None
+    for attack in (.001, .003, .008, .016):
+        for release in (.03, .075, .15):
+            design, observed = [], []
+            for detector, current, quadrature, measured in channels:
+                stencil = features(detector, attack, release)
+                idx = slice(SETTLING, None, 4)
+                # Balance quiet and driven intervals. Without this, the
+                # strongest examples dominate the low-level enhancement fit.
+                weight = np.ones_like(current[idx])
+                if balance_levels:
+                    norm = np.sqrt(signal.lfilter([.006], [1, -.994], measured**2))[idx]
+                    weight = 1 / np.maximum(norm, max(np.max(norm) * .008, 1e-10))
+                design.append(weight[:, None] * np.hstack((current[idx, None] * stencil[idx],
+                                                          quadrature[idx, None] * stencil[idx])))
+                observed.append(weight * measured[idx])
+            matrix, target = np.concatenate(design), np.concatenate(observed)
+            # Gain maps have support only at excited levels. Penalize
+            # unsupported changes and force unity at the noise-floor knot.
+            scale = max(np.linalg.norm(matrix) / len(KNOTS), 1e-12)
+            regularizer = scale * .025 * np.eye(2 * count)
+            regularizer[0, 0] *= 10
+            regularizer[count, count] *= 10
+            result = lsq_linear(np.vstack((matrix, regularizer)),
+                                np.r_[target, regularizer @ default],
+                                bounds=(np.r_[np.zeros(count), -np.ones(count)],
+                                        np.r_[np.full(count, 2), np.ones(count)]))
+            error = np.linalg.norm(matrix @ result.x - target)
+            if best is None or error < best[0]:
+                best = (error, attack, release, result.x)
+    return best[1:]
+
+
+def drive(model, settings):
+    result = model[0].copy()
+    for band, (attack, release, coefficients) in enumerate(settings):
+        basis = features(model[5+band], attack, release)
+        gain, phase = np.split(coefficients, 2)
+        result += model[1+band] * (basis @ gain) + model[17+band] * (basis @ phase)
+    return result
+
+
+def emit_header(path, tap_banks, coefficients):
+    def initializer(value):
+        if isinstance(value, (list, tuple, np.ndarray)):
+            return "{" + ", ".join(map(initializer, value)) + "}"
+        return f"{value:.14e}"
+
+    with path.open("w", encoding="ascii") as out:
+        print("#pragma once\nnamespace dse::bounded::fit {", file=out)
+        print(f"inline constexpr int sampleRate = {RATE}, taps = {TAPS}, delay = {DELAY};", file=out)
+        print(f"inline constexpr int knots = {len(KNOTS)};", file=out)
+        print(f"inline constexpr double minimumDb = {KNOTS[0]}, intervalDb = 6;", file=out)
+        print("inline constexpr double kernels[3][13][taps] = {", file=out)
+        for bank in tap_banks:
+            print("    " + initializer(np.concatenate((bank[:9], bank[17:21]))) + ",", file=out)
+        print("};\ninline constexpr double dynamics[3][4][2 + 2 * knots] = {", file=out)
+        for settings in coefficients:
+            print("    " + initializer([[attack, release, *gain] for attack, release, gain in settings]) + ",",
+                  file=out)
+        print("};\n}", file=out)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("ac", type=Path)
+    parser.add_argument("captures", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--training-extra", nargs="*", default=())
+    parser.add_argument("--balance-levels", action="store_true")
+    args = parser.parse_args()
+    archive = np.genfromtxt(args.ac, names=True, delimiter=",", dtype=None, encoding="utf-8")
+    taps = [profile(archive, mode) for mode in PROCESSING]
+    modes = []
+    for mode, bank in zip(PROCESSING, taps, strict=True):
+        programs = [load_program(args.captures / f"{mode}-{case}.npz", bank)
+                    for case in (*FIT_CASES, *args.training_extra)]
+        settings = [fit_gain(programs, band, args.balance_levels) for band in range(4)]
+        modes.append(settings)
+        for case in HOLDOUTS:
+            model, _, measured = load_program(args.captures / f"{mode}-{case}.npz", bank)
+            prediction = drive(model, settings)
+            idx = slice(SETTLING, -DELAY)
+            relative = np.linalg.norm(prediction[idx] - measured[idx]) / np.linalg.norm(measured[idx])
+            print(f"{mode},{case},{100 * relative:.6f}", flush=True)
+    emit_header(args.output, taps, modes)
+
+
+if __name__ == "__main__":
+    main()

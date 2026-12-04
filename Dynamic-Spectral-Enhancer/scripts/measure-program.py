@@ -11,17 +11,10 @@ import sys
 
 import numpy as np
 
-from ideal_audio import PROCESSING, make_deck, run_spice
-
-MIX_RESISTORS = {
-    "encode": (11000, 11300, 8870, 9530),
-    "vocal": (1e15, 1e15, 8870, 9530),
-    "boom": (11000, 11300, 1e15, 1e15),
-}
+from ideal_audio import BAND_CONTROLS, BAND_OUTPUTS, MIX_RESISTORS, PROCESSING, make_deck, run_spice
 BURSTS = ((50, 0), (100, 0), (400, 0), (1000, 0), (5000, 0), (10000, 0))
 MULTITONE = ((50, 1000), (100, 400), (100, 5000), (1000, 5000), (5000, 10000), (10000, 15000))
-NODE_NAMES = ("input", "output2", "primary", "mix", *(f"b{i}_out" for i in range(1, 5)),
-              *(f"xbands.b{i}_cv_out" for i in range(1, 5)))
+NODE_NAMES = ("input", "output2", "primary", "mix", *BAND_OUTPUTS, *BAND_CONTROLS)
 VECTORS = " ".join(f"v({node})" for node in NODE_NAMES)
 
 

@@ -2,6 +2,8 @@
 
 Component-level audio simulation of the Dolby Cat. 22, ADC 441, serial 15000 and up. [Device sources, circuit references and bench notes](docs/reference.md). [Current validation](docs/audio-validation.md). [Real-time investigation](docs/realtime-investigation.md).
 
+[Bounded engine, control-grid and host validation](docs/bounded-validation.md).
+
 ## Ideal-rail audio reference
 
 The audio fixture powers the input, driver, four band branches, encode/decode summing, output 2, and line amplifier from ideal regulated rails. The line amplifier sees the 150 Ω load reflected from the host's nominal 1:2 transformer and 600 Ω secondary termination. The fixture reports secondary voltage at twice the primary voltage.
