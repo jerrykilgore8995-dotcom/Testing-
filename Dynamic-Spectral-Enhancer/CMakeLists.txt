@@ -13,3 +13,6 @@ target_include_directories(Cat22Circuit PUBLIC src/solver PRIVATE "${CAT22_DECK_
 
 add_executable(Cat22Render benchmarks/Render.cpp)
 target_link_libraries(Cat22Render PRIVATE Cat22Circuit)
+
+add_executable(Cat22StereoStress benchmarks/StereoStress.cpp)
+target_link_libraries(Cat22StereoStress PRIVATE Cat22Circuit)

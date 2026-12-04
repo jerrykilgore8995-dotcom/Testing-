@@ -33,12 +33,14 @@ cmake --build build --config Release
 build/Cat22Render 44100 0 850 -40 0.4 > native.csv
 ```
 
-On a multiconfiguration generator, run the renderer from the Release subdirectory. For a direct compiler build, pass `-std=c++20 -O3 -DNDEBUG -I build -I src/solver src/solver/Cat22.cpp benchmarks/Render.cpp`. The renderer takes sample rate, mode (0 Stock, 1 Vocal, 2 Boom), sine frequency, source level in dBu, and duration in seconds. An optional final argument sets trapezoidal prewarp frequency in Hz. Measurements run at the requested internal rate. The 176.4 kHz fixture captures the circuit without a host resampler.
+On a multiconfiguration generator, run the renderer from the Release subdirectory. For a direct compiler build, pass `-std=c++20 -O3 -DNDEBUG -I build -I src/solver src/solver/Cat22.cpp benchmarks/Render.cpp`. The renderer takes sample rate, mode (0 Stock, 1 Vocal, 2 Boom), sine frequency, source level in dBu, and duration in seconds. Optional arguments set trapezoidal prewarp frequency in Hz and the number of internal circuit steps per timed block. Measurements run at the requested internal rate. The 176.4 kHz fixture captures the circuit without a host resampler.
 
 ```sh
 python3 scripts/verify-ideal-audio.py --mode encode vocal boom --frequency 100 850 5000 10000 15000 20000 --level -40 > match.csv
 python3 scripts/compare-native.py build/Cat22Render match.csv --frequency 100 850 5000 10000 15000 20000 > compare-44.csv
 python3 scripts/compare-native.py build/Cat22Render match.csv --frequency 850 10000 15000 20000 --rate 176400 --prewarp 15500 > compare-176.csv
 ```
+
+Run `build/Cat22StereoStress 1` for stereo startup and stepped multitone stability at 44.1 kHz, or `build/Cat22StereoStress 4 15500` for the internal-rate experiment. Each reports failures and wall time for 512 host frames with separate circuit state per channel.
 
 The renderer is an offline validation executable. The timing and full-band native acceptance checks govern the Windows VST3 release.

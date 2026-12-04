@@ -360,15 +360,31 @@ struct Cat22::State {
     double tick(double input) noexcept {
         const NodeVector before = x;
         if (!advance(input)) {
-            // Retry one rejected sample with two smaller trapezoidal steps.
-            // Capacitor charge and current are independent of the timestep.
+            // Recover from a rejected timestep with bounded subdivision.
+            // Retry from the same accepted state each time. Physical charge
+            // and displacement current carry across a change in timestep.
             const auto charge = previousQ;
             const auto currentState = capacitorCurrent;
-            x = before;
-            alpha *= 2.0;
-            buildStatic();
-            const bool accepted = advance(0.5 * (before[1] + input)) && advance(input);
-            alpha *= 0.5;
+            const double nominal = alpha;
+            bool accepted = false;
+            for (int parts : {2, 4, 8}) {
+                x = before;
+                previousQ = charge;
+                capacitorCurrent = currentState;
+                alpha = nominal * parts;
+                buildStatic();
+                accepted = true;
+                for (int step = 1; step <= parts; ++step) {
+                    const double fraction = static_cast<double>(step) / parts;
+                    if (!advance(std::lerp(before[1], input, fraction))) {
+                        accepted = false;
+                        break;
+                    }
+                }
+                if (accepted)
+                    break;
+            }
+            alpha = nominal;
             buildStatic();
             if (!accepted) {
                 x = before;
