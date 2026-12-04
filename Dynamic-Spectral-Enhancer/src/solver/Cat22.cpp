@@ -1,0 +1,407 @@
+#include "Cat22.h"
+#include "Devices.h"
+#include "Cat22Deck.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+#include <span>
+#include <utility>
+#include <vector>
+
+namespace dse {
+namespace {
+
+constexpr int width = deck::nodeCount - deck::knownCount;
+using NodeVector = std::array<double, deck::nodeCount>;
+using EquationVector = std::array<double, width>;
+
+struct SparseLU {
+    struct Update { int destination, source; };
+    struct Elimination { int diagonal, firstUpdate, lastUpdate; };
+    struct Lower { int index, row, pivot; };
+    struct Upper { int index, column; };
+
+    std::array<int, deck::nodeCount> row{};
+    std::array<std::array<int, width>, width> slot{};
+    std::array<int, width> diagonal{};
+    std::array<int, width + 1> lowerStart{}, upperStart{};
+    std::vector<Lower> lower;
+    std::vector<Upper> upper;
+    std::vector<Update> updates;
+    std::vector<Elimination> eliminations;
+    int entries{};
+
+    SparseLU() {
+        std::array<std::array<bool, width>, width> graph{};
+        auto edge = [&graph](int a, int b) {
+            a -= deck::knownCount;
+            b -= deck::knownCount;
+            if (a >= 0 && b >= 0)
+                graph[a][b] = graph[b][a] = true;
+        };
+        auto triangle = [&edge](int a, int b, int c) {
+            edge(a, b);
+            edge(a, c);
+            edge(b, c);
+        };
+        for (const auto& r : deck::resistors)
+            edge(r.a, r.b);
+        for (const auto& c : deck::capacitors)
+            edge(c.a, c.b);
+        for (const auto& q : deck::bjts)
+            triangle(q.c, q.b, q.e);
+        for (const auto& j : deck::fets)
+            triangle(j.d, j.g, j.s);
+        for (const auto& d : deck::diodes)
+            edge(d.p, d.n);
+
+        row.fill(-1);
+        std::array<bool, width> used{};
+        std::array<int, width> neighbors{};
+        for (int step = 0; step < width; ++step) {
+            int pivot = -1, best = width + 1;
+            for (int i = 0; i < width; ++i) {
+                if (used[i])
+                    continue;
+                int degree = 0;
+                for (int j = 0; j < width; ++j)
+                    degree += !used[j] && graph[i][j];
+                if (degree < best) {
+                    best = degree;
+                    pivot = i;
+                }
+            }
+            row[pivot + deck::knownCount] = step;
+            used[pivot] = true;
+            graph[pivot][pivot] = true;
+            int count = 0;
+            for (int i = 0; i < width; ++i)
+                if (!used[i] && graph[i][pivot])
+                    neighbors[count++] = i;
+            for (int i = 0; i < count; ++i)
+                for (int j = i + 1; j < count; ++j)
+                    graph[neighbors[i]][neighbors[j]] = graph[neighbors[j]][neighbors[i]] = true;
+        }
+        for (auto& slots : slot)
+            slots.fill(-1);
+        for (int i = 0; i < width; ++i)
+            for (int j = 0; j < width; ++j)
+                if (graph[i][j])
+                    slot[row[i + deck::knownCount]][row[j + deck::knownCount]] = entries++;
+        for (int k = 0; k < width; ++k) {
+            diagonal[k] = slot[k][k];
+            lowerStart[k] = static_cast<int>(lower.size());
+            upperStart[k] = static_cast<int>(upper.size());
+            for (int j = k + 1; j < width; ++j)
+                if (slot[k][j] >= 0)
+                    upper.push_back({slot[k][j], j});
+            for (int i = k + 1; i < width; ++i) {
+                if (slot[i][k] < 0)
+                    continue;
+                const int first = static_cast<int>(updates.size());
+                for (int j = k + 1; j < width; ++j)
+                    if (slot[k][j] >= 0)
+                        updates.push_back({slot[i][j], slot[k][j]});
+                eliminations.push_back({slot[i][k], first, static_cast<int>(updates.size())});
+                lower.push_back({slot[i][k], i, k});
+            }
+        }
+        lowerStart.back() = static_cast<int>(lower.size());
+        upperStart.back() = static_cast<int>(upper.size());
+    }
+
+    bool factor(std::span<double> a) const noexcept {
+        for (int k = 0; k < width; ++k) {
+            const double pivot = a[diagonal[k]];
+            if (!std::isfinite(pivot) || std::abs(pivot) < 1e-18)
+                return false;
+            const double inverse = 1.0 / pivot;
+            for (int i = lowerStart[k]; i < lowerStart[k + 1]; ++i) {
+                const auto& elimination = eliminations[i];
+                a[elimination.diagonal] *= inverse;
+                const double multiplier = a[elimination.diagonal];
+                for (int j = elimination.firstUpdate; j < elimination.lastUpdate; ++j) {
+                    const auto& operation = updates[j];
+                    a[operation.destination] -= multiplier * a[operation.source];
+                }
+            }
+        }
+        return true;
+    }
+
+    void solve(std::span<const double> a, EquationVector& rhs) const noexcept {
+        for (const auto& item : lower)
+            rhs[item.row] -= a[item.index] * rhs[item.pivot];
+        for (int i = width - 1; i >= 0; --i) {
+            for (int j = upperStart[i]; j < upperStart[i + 1]; ++j)
+                rhs[i] -= a[upper[j].index] * rhs[upper[j].column];
+            rhs[i] /= a[diagonal[i]];
+        }
+    }
+};
+
+const SparseLU& topology() {
+    static const SparseLU matrix;
+    return matrix;
+}
+
+}
+
+struct Cat22::State {
+    struct BranchStamp {
+        int a, b;
+        // Slot 0 is an accumulator for terms involving a fixed-voltage node.
+        std::array<int, 6> jacobian;
+    };
+    struct DeviceStamps { BranchStamp through, firstJunction, secondJunction; };
+
+    const SparseLU& lu = topology();
+    NodeVector x{};
+    EquationVector f{}, q{}, previousQ{}, capacitorCurrent{}, rhs{};
+    std::array<DeviceStamps, std::size(deck::bjts)> bjtStamps{};
+    std::array<DeviceStamps, std::size(deck::fets)> fetStamps{};
+    std::array<BranchStamp, std::size(deck::diodes)> diodeStamps{};
+    std::vector<double> staticMatrix = std::vector<double>(lu.entries + 1);
+    std::vector<double> matrix = std::vector<double>(lu.entries + 1);
+    double alpha{};
+    int modeMask{};
+    unsigned failed{}, iterationCount{};
+
+    State() {
+        for (std::size_t i = 0; i < bjtStamps.size(); ++i) {
+            const auto [c, b, e, model] = deck::bjts[i];
+            bjtStamps[i] = {mapBranch(c, e, b, c, e), mapBranch(b, e, b, c, e),
+                            mapBranch(b, c, b, c, e)};
+        }
+        for (std::size_t i = 0; i < fetStamps.size(); ++i) {
+            const auto [d, g, s, model] = deck::fets[i];
+            fetStamps[i] = {mapBranch(d, s, g, d, s), mapBranch(g, s, g, d, s),
+                           mapBranch(g, d, g, d, s)};
+        }
+        for (std::size_t i = 0; i < diodeStamps.size(); ++i) {
+            const auto [p, n, model] = deck::diodes[i];
+            diodeStamps[i] = mapBranch(p, n, p, n, n);
+        }
+    }
+
+    BranchStamp mapBranch(int a, int b, int left, int right, int reference) const noexcept {
+        auto index = [this](int out, int in) {
+            if (lu.row[out] < 0 || lu.row[in] < 0)
+                return 0;
+            return lu.slot[lu.row[out]][lu.row[in]] + 1;
+        };
+        return {lu.row[a], lu.row[b], {index(a, left), index(a, right), index(a, reference),
+                                       index(b, left), index(b, right), index(b, reference)}};
+    }
+
+    void deriv(std::vector<double>& target, int row, int column, double value) const noexcept {
+        if (lu.row[row] >= 0 && lu.row[column] >= 0)
+            target[lu.slot[lu.row[row]][lu.row[column]] + 1] += value;
+    }
+
+    void connect(std::vector<double>& target, int a, int b, double value) const noexcept {
+        deriv(target, a, a, value);
+        deriv(target, b, b, value);
+        deriv(target, a, b, -value);
+        deriv(target, b, a, -value);
+    }
+
+    void current(EquationVector& target, int a, int b, double value) const noexcept {
+        if (lu.row[a] >= 0)
+            target[lu.row[a]] += value;
+        if (lu.row[b] >= 0)
+            target[lu.row[b]] -= value;
+    }
+
+    void branch(const BranchStamp& stamp, device::Jet charge, device::Jet conduction) noexcept {
+        if (stamp.a >= 0) {
+            f[stamp.a] += conduction.v;
+            q[stamp.a] += charge.v;
+        }
+        if (stamp.b >= 0) {
+            f[stamp.b] -= conduction.v;
+            q[stamp.b] -= charge.v;
+        }
+        const double dx = conduction.x + alpha * charge.x;
+        const double dy = conduction.y + alpha * charge.y;
+        const auto& index = stamp.jacobian;
+        matrix[index[0]] += dx;
+        matrix[index[1]] += dy;
+        matrix[index[2]] -= dx + dy;
+        matrix[index[3]] -= dx;
+        matrix[index[4]] -= dy;
+        matrix[index[5]] += dx + dy;
+    }
+
+    void buildStatic() noexcept {
+        std::fill(staticMatrix.begin(), staticMatrix.end(), 0.0);
+        for (int i = deck::knownCount; i < deck::nodeCount; ++i)
+            deriv(staticMatrix, i, i, 1e-12);
+        for (const auto& r : deck::resistors)
+            if ((r.mask & modeMask) != 0)
+                connect(staticMatrix, r.a, r.b, r.g);
+        for (const auto& c : deck::capacitors)
+            connect(staticMatrix, c.a, c.b, alpha * c.c);
+    }
+
+    void load() noexcept {
+        std::copy(staticMatrix.begin(), staticMatrix.end(), matrix.begin());
+        f.fill(0.0);
+        q.fill(0.0);
+        for (int i = deck::knownCount; i < deck::nodeCount; ++i)
+            f[lu.row[i]] += 1e-12 * x[i];
+        for (const auto& r : deck::resistors)
+            if ((r.mask & modeMask) != 0)
+                current(f, r.a, r.b, r.g * (x[r.a] - x[r.b]));
+        for (const auto& c : deck::capacitors)
+            current(q, c.a, c.b, c.c * (x[c.a] - x[c.b]));
+
+        using device::Jet;
+        for (std::size_t i = 0; i < bjtStamps.size(); ++i) {
+            const auto& item = deck::bjts[i];
+            const auto& stamps = bjtStamps[i];
+            const auto& m = item.model;
+            const int c = item.c, b = item.b, e = item.e;
+            const Jet vbe = m.polarity * Jet(x[b] - x[e], 1, 0);
+            const Jet vbc = m.polarity * Jet(x[b] - x[c], 1, -1);
+            // Independent coordinates Vbe and Vce, with emitter as reference.
+            const auto result = device::bipolar(m, vbe, vbc);
+            branch(stamps.through, 0.0, m.polarity * result.ce);
+            branch(stamps.firstJunction, m.polarity * result.qe, m.polarity * result.be);
+            branch(stamps.secondJunction, m.polarity * result.qc, m.polarity * result.bc);
+        }
+        for (std::size_t i = 0; i < fetStamps.size(); ++i) {
+            const auto& item = deck::fets[i];
+            const auto& stamps = fetStamps[i];
+            const int d = item.d, g = item.g, s = item.s;
+            const auto result = device::fieldEffect(item.model, Jet(x[g] - x[s], 1, 0),
+                                                     Jet(x[g] - x[d], 1, -1));
+            branch(stamps.through, 0.0, result.ds);
+            branch(stamps.firstJunction, result.qs, result.gs);
+            branch(stamps.secondJunction, result.qd, result.gd);
+        }
+        for (std::size_t i = 0; i < diodeStamps.size(); ++i) {
+            const auto& item = deck::diodes[i];
+            const int p = item.p, n = item.n;
+            const auto result = device::diode(item.model, Jet(x[p] - x[n], 1, 0));
+            branch(diodeStamps[i], result.charge, result.current);
+        }
+
+        for (int i = 0; i < width; ++i)
+            f[i] += alpha * (q[i] - previousQ[i]) - capacitorCurrent[i];
+    }
+
+    bool newton(int maximum) noexcept {
+        for (int iteration = 0; iteration < maximum; ++iteration) {
+            ++iterationCount;
+            load();
+            double error = 0.0;
+            for (int row = 0; row < width; ++row) {
+                if (!std::isfinite(f[row]))
+                    return false;
+                error = std::max(error, std::abs(f[row]));
+                rhs[row] = -f[row];
+            }
+            if (error < 2e-9)
+                return true;
+            const auto factors = std::span(matrix).subspan(1);
+            if (!lu.factor(factors))
+                return false;
+            lu.solve(factors, rhs);
+            double distance = 0.0;
+            for (double delta : rhs)
+                distance = std::max(distance, std::abs(delta));
+            if (!std::isfinite(distance))
+                return false;
+            const double scale = std::min(1.0, 0.35 / std::max(distance, 1e-30));
+            for (int i = deck::knownCount; i < deck::nodeCount; ++i)
+                x[i] += scale * rhs[lu.row[i]];
+        }
+        return false;
+    }
+
+    bool prepare(double rate, Mode mode, double prewarpHz) noexcept {
+        if (rate <= 0.0 || !std::isfinite(rate) || !std::isfinite(prewarpHz) ||
+            prewarpHz < 0.0 || prewarpHz >= rate / 2.0)
+            return false;
+        const int selection = static_cast<int>(mode);
+        if (selection < 0 || selection >= 3)
+            return false;
+        std::copy_n(deck::dc[selection], deck::nodeCount, x.begin());
+        modeMask = 1 << selection;
+        failed = 0;
+        iterationCount = 0;
+        alpha = 0.0;
+        previousQ.fill(0.0);
+        capacitorCurrent.fill(0.0);
+        buildStatic();
+        if (!newton(80))
+            return false;
+        previousQ = q;
+        const double angle = std::numbers::pi * prewarpHz / rate;
+        alpha = angle > 0.0 ? 2.0 * rate * angle / std::tan(angle) : 2.0 * rate;
+        buildStatic();
+        iterationCount = 0;
+        return true;
+    }
+
+    bool advance(double input) noexcept {
+        x[1] = input;
+        if (!newton(14))
+            return false;
+        for (int i = 0; i < width; ++i)
+            capacitorCurrent[i] = alpha * (q[i] - previousQ[i]) - capacitorCurrent[i];
+        previousQ = q;
+        return true;
+    }
+
+    double tick(double input) noexcept {
+        const NodeVector before = x;
+        if (!advance(input)) {
+            // Retry one rejected sample with two smaller trapezoidal steps.
+            // Capacitor charge and current are independent of the timestep.
+            const auto charge = previousQ;
+            const auto currentState = capacitorCurrent;
+            x = before;
+            alpha *= 2.0;
+            buildStatic();
+            const bool accepted = advance(0.5 * (before[1] + input)) && advance(input);
+            alpha *= 0.5;
+            buildStatic();
+            if (!accepted) {
+                x = before;
+                previousQ = charge;
+                capacitorCurrent = currentState;
+                ++failed;
+            }
+        }
+        return 2.0 * x[deck::output];
+    }
+};
+
+Cat22::Cat22() : state(std::make_unique<State>()) {}
+Cat22::~Cat22() = default;
+Cat22::Cat22(Cat22&&) noexcept = default;
+Cat22& Cat22::operator=(Cat22&&) noexcept = default;
+bool Cat22::prepare(double rate, Mode mode, double prewarpHz) {
+    return state->prepare(rate, mode, prewarpHz);
+}
+double Cat22::tick(double input) noexcept { return state->tick(input); }
+double Cat22::moduleInput() const noexcept { return state->x[deck::input]; }
+double Cat22::moduleOutput() const noexcept { return state->x[deck::pin4]; }
+unsigned Cat22::failures() const noexcept { return state->failed; }
+unsigned Cat22::iterations() const noexcept { return state->iterationCount; }
+
+std::array<double, 4> Cat22::bandCurrents() const noexcept {
+    constexpr std::array conductance{1.0 / 11000, 1.0 / 11300, 1.0 / 8870, 1.0 / 9530};
+    constexpr std::array masks{5, 5, 3, 3};
+    std::array<double, 4> currents{};
+    for (int i = 0; i < 4; ++i)
+        if ((state->modeMask & masks[i]) != 0)
+            currents[i] = conductance[i] * (state->x[deck::bandOutputs[i]] - state->x[deck::mix]);
+    return currents;
+}
+
+}

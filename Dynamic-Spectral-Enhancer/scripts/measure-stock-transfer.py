@@ -114,6 +114,8 @@ def main():
                        help="Use the fixed-rail audio path and measure pin 4")
     scope.add_argument("--powered-audio", action="store_true",
                        help="Use the discrete regulator and line stage with tone disabled")
+    scope.add_argument("--ideal-rail", action="store_true",
+                       help="Use the ideal-rail audio reference with the line amplifier loaded")
     args = parser.parse_args()
     if any(not math.isfinite(level) or level <= 0 for level in args.mv):
         parser.error("Input levels must be positive finite values.")
@@ -123,6 +125,8 @@ def main():
         fixture = "module-audio-calibration.cir"
     if args.powered_audio:
         fixture = "powered-audio.cir"
+    if args.ideal_rail:
+        fixture = "ideal-rail-audio.cir"
     if args.compressors or args.isolated_bands:
         if args.isolated_bands:
             fixture = "band-calibration.cir"

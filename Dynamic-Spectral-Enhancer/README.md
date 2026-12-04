@@ -1,37 +1,44 @@
 # Dynamic Spectral Enhancer
 
-The stock Cat. 22 transcription follows Dolby drawing ADC 441 for modules with serial numbers 15000 and up. See [the circuit reference](docs/reference.md) for component model sources, fitted resistor values, and the current validation results.
+Component-level audio simulation of the Dolby Cat. 22, ADC 441, serial 15000 and up. [Device sources, circuit references and bench notes](docs/reference.md). [Current validation](docs/audio-validation.md).
 
-## Reproduce the powered 850 Hz audio checks
+## Ideal-rail audio reference
 
-Prepare the locally sourced models and run the Cat. 35 tests with ngspice. The powered audio fixture includes the discrete regulator, four analog compressor bands, summing stage, meter circuit, and loaded line amplifier. It holds the tone controls in their audio operating state with the oscillator outside the fixture.
+The audio fixture powers the input, driver, four band branches, encode/decode summing, output 2, and line amplifier from ideal regulated rails. The line amplifier sees the 150 Ω load reflected from the host's nominal 1:2 transformer and 600 Ω secondary termination. The fixture reports secondary voltage at twice the primary voltage.
 
 ```sh
 python3 scripts/prepare-band-models.py --with-power-and-line
-python3 scripts/measure-stock-transfer.py --powered-audio --compressors
-python3 scripts/measure-stock-transfer.py --powered-audio
-(cd spice/testbenches && ngspice -b powered-audio.cir)
-(cd spice/testbenches && ngspice -b line-calibration.cir)
+python3 scripts/measure-stock-transfer.py --ideal-rail --compressors
+python3 scripts/measure-stock-transfer.py --ideal-rail
+python3 scripts/verify-ideal-audio.py --ac > ac.csv
+python3 scripts/verify-ideal-audio.py --frequency 50 850 5000 10000 20000 --level -60 -20 > tones.csv
+python3 scripts/measure-program.py --case burst --index 1 3 4 > bursts.csv
+python3 scripts/measure-program.py --case multitone --index 2 4 > multitone.csv
+python3 scripts/plot-verification.py ac.csv tones.csv figures
 ```
 
-The powered results are in the [band CSV](measurements/spice/cat35-powered-band-calibration.csv) and [module transfer CSV](measurements/spice/cat35-powered-module-audio.csv). The original fixed-rail fixtures are still available with `--isolated-bands` and `--module-audio`.
+The verification and deck-export scripts require NumPy. Plots also require Matplotlib. Use `--ngspice /path/to/ngspice` when the executable is outside `PATH`.
 
-For transient spot checks of gain, phase, and distortion, install NumPy and run `python3 scripts/measure-powered-audio.py --frequency 100 1000`. The reference input level is 300 mV RMS. The loaded output uses the published 1:2 transformer ratio and 600 Ω termination. Transformer parasitics have yet to be characterized.
+Vocal opens R109 and R209. Boom opens R309 and R409. The branches remain biased, and the direct signal and summing topology stay connected. The extra benches for the discrete regulator, Cat. 35 line amplifier and built-in tone remain available. Their results are in the circuit reference.
 
-## Run the full stock netlist
+## Native circuit renderer
+
+Generate the deck locally from the reviewed SPICE models, then compile the C++20 engine. The resulting executable performs its own nonlinear nodal solve and runs independently of ngspice.
 
 ```sh
-python3 scripts/prepare-band-models.py --full-card
-(cd spice/testbenches && ngspice -b stock-card.cir)
+mkdir -p build
+python3 scripts/generate_nodal_deck.py build/Cat22Deck.h
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCAT22_DECK="$PWD/build/Cat22Deck.h"
+cmake --build build --config Release
+build/Cat22Render 44100 0 850 -40 0.4 > native.csv
 ```
 
-The full netlist passes the [band checks](measurements/spice/cat35-stock-band-calibration.csv)
-and [module transfer checks](measurements/spice/cat35-stock-module-audio.csv) with the oscillator off.
+On a multiconfiguration generator, run the renderer from the Release subdirectory. For a direct compiler build, pass `-std=c++20 -O3 -DNDEBUG -I build -I src/solver src/solver/Cat22.cpp benchmarks/Render.cpp`. The renderer takes sample rate, mode (0 Stock, 1 Vocal, 2 Boom), sine frequency, source level in dBu, and duration in seconds. An optional final argument sets trapezoidal prewarp frequency in Hz. Measurements run at the requested internal rate. The 176.4 kHz fixture captures the circuit without a host resampler.
 
 ```sh
-python3 scripts/measure-stock-transfer.py --compressors
-python3 scripts/measure-stock-transfer.py
-(cd spice/testbenches && ngspice -b tone-calibration.cir)
+python3 scripts/verify-ideal-audio.py --mode encode vocal boom --frequency 100 850 5000 10000 15000 20000 --level -40 > match.csv
+python3 scripts/compare-native.py build/Cat22Render match.csv --frequency 100 850 5000 10000 15000 20000 > compare-44.csv
+python3 scripts/compare-native.py build/Cat22Render match.csv --frequency 850 10000 15000 20000 --rate 176400 --prewarp 15500 > compare-176.csv
 ```
 
-Full stock validation remains in progress. The recorded measurements identify which factory checks have passed. Stock validation precedes the Vocal and Boom modifications and the C++ nodal port.
+The renderer is an offline validation executable. The timing and full-band native acceptance checks govern the Windows VST3 release.

@@ -1,0 +1,36 @@
+ADC 441 audio reference with ideal rails, oscillator off and line amp loaded
+.include "../models/band-bench-models.inc"
+.include "../models/power-and-line-models.inc"
+.include "../stock/input-and-driver.inc"
+.include "../stock/bands.inc"
+.include "../stock/summing-and-output2.inc"
+.include "../stock/line-and-meter.inc"
+.include "band-calibration-trims.inc"
+.param mix1=11k mix2=11.3k mix3=8.87k mix4=9.53k
+
+V18 rail18 0 18
+V10 rail10 0 10
+V91 rail91 0 9.1
+V38 rail38 0 3.8
+V32 rail32 0 3.2
+Vtone tone_switch 0 15
+Vin src 0 DC 0 AC 1
+Rsource src input 100
+Vencode send record 0
+.options rshunt=1e12 method=gear maxord=2 reltol=0.001 vntol=2u abstol=5p
+
+Xinput input decode output1 driver rail18 rail10 0 cat22_input_driver
+Xbands driver mix rail18 rail10 rail91 rail38 rail32 0
++ b1_in b2_in b3_in b4_in b1_out b2_out b3_out b4_out cat22_bands
++ r109={mix1} r209={mix2} r309={mix3} r409={mix4}
+Xsum mix send tone_switch nr_override rail18 0 cat22_nr_addition
+Xoutput driver record output2_summing output2 rail18 rail10 0 cat22_output2
+* Set line driver input near the 90 mV/600 mV working level cited in Section 10.
+R7 output2 pot_top 6.8k
+RV2A pot_top line_input 15.2k
+RV2B line_input 0 4.8k
+Xline line_input pin12 rail18 0 cat22_line_amp
+C4 pin12 primary 1000u
+* Reflected 600 ohm secondary load of the 1:2 transformer.
+* Secondary voltage equals twice v(primary) in this ideal-ratio fixture.
+Rload primary 0 150
