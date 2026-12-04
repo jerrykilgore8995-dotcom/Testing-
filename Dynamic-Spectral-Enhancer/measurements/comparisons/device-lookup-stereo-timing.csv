@@ -1,0 +1,4 @@
+mode,internal_rate_hz,prewarp_hz,channels,host_frames,blocks,nonfinite_samples,rejected_samples,peak_v,p50_ms,p99_ms,max_ms,residual_evaluations,factorizations,subdivided_samples
+0,176400,15500,2,512,16,0,0,2.74556,157.2,192.452,192.452,187978,69885,1
+1,176400,15500,2,512,16,0,0,2.93186,156.988,177.028,177.028,187927,69899,1
+2,176400,15500,2,512,16,0,0,2.16206,156.838,177.771,177.771,188966,69914,0

@@ -1,6 +1,6 @@
 # Dynamic Spectral Enhancer
 
-Component-level audio simulation of the Dolby Cat. 22, ADC 441, serial 15000 and up. [Device sources, circuit references and bench notes](docs/reference.md). [Current validation](docs/audio-validation.md).
+Component-level audio simulation of the Dolby Cat. 22, ADC 441, serial 15000 and up. [Device sources, circuit references and bench notes](docs/reference.md). [Current validation](docs/audio-validation.md). [Real-time investigation](docs/realtime-investigation.md).
 
 ## Ideal-rail audio reference
 
@@ -44,6 +44,8 @@ python3 scripts/compare-native.py build/Cat22Render match.csv --frequency 850 10
 Run `build/Cat22StereoStress 1` for stereo startup and stepped multitone stability at 44.1 kHz, or `build/Cat22StereoStress 4 15500` for the internal-rate experiment. Each reports failures and wall time for 512 host frames with separate circuit state per channel.
 
 The deck generator defaults to the partitioned four-band layout. To enable its AVX2 path on supported CPUs, add `-DCAT22_ENABLE_AVX2=ON` to the CMake configuration. The generator's `--schedule runtime` option exports the same physical circuit for the original sparse solver, which supplies a numerical cross-check.
+
+Add `-DCAT22_ENABLE_DEVICE_LOOKUP=ON` to benchmark the optional BJT evaluation tables. `Cat22LinearReference` exports the native linearized circuit for offline analysis.
 
 Pass an explicit block deadline as the third stress argument, for example `build/Cat22StereoStress 4 15500 11.6`. The benchmark processes stereo independently at 44.1 kHz with 512 host frames per timed block. Exit code 4 means a rejected or nonfinite sample, and 5 means the deadline was exceeded.
 

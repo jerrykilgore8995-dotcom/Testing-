@@ -56,7 +56,8 @@ int main(int argc, char** argv) {
     bool failed = false;
     bool exceeded = false;
     std::cout << "mode,internal_rate_hz,prewarp_hz,channels,host_frames,blocks,"
-                 "nonfinite_samples,rejected_samples,peak_v,p50_ms,p99_ms,max_ms\n";
+                 "nonfinite_samples,rejected_samples,peak_v,p50_ms,p99_ms,max_ms,"
+                 "residual_evaluations,factorizations,subdivided_samples\n";
     for (int mode = 0; mode < 3; ++mode) {
         std::array<dse::Cat22, 2> pair;
         for (auto& circuit : pair)
@@ -84,7 +85,10 @@ int main(int argc, char** argv) {
         std::cout << mode << ',' << hostRate * substeps << ',' << prewarp << ",2,"
                   << hostFrames << ',' << blocks << ',' << nonfinite << ',' << rejected << ','
                   << peak << ',' << elapsed[blocks / 2] << ',' << elapsed.back() << ','
-                  << elapsed.back() << '\n' << std::flush;
+                  << elapsed.back() << ','
+                  << pair[0].iterations() + pair[1].iterations() << ','
+                  << pair[0].factorizations() + pair[1].factorizations() << ','
+                  << pair[0].subdivisions() + pair[1].subdivisions() << '\n' << std::flush;
     }
     if (failed)
         return 4;

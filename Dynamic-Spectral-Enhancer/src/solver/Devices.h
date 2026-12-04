@@ -11,6 +11,7 @@ struct Capacitor { int a, b; double c; };
 struct BjtModel {
     double polarity, is, bf, br, nf, nr, vaf, var, ikf, ikr, ise, isc, ne, nc, nk;
     double cje, vje, mje, cjc, vjc, mjc, fc, tf, tr, xtf, vtf, itf, xcjc;
+    bool operator==(const BjtModel&) const = default;
 };
 struct FetModel { double is, vto, beta, lambda, cgs, cgd, pb, fc; };
 struct DiodeModel { double is, n, isr, nr, ikf, cjo, vj, m, fc, tt, bv, ibv; };

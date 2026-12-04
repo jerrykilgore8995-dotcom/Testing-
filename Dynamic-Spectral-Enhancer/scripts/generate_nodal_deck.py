@@ -125,6 +125,58 @@ class Export:
             elif code not in ".v":
                 raise ValueError(f"Unsupported element: {line}")
 
+    def reduce_series_capacitors(self):
+        # An unused midpoint has no current path apart from its two
+        # capacitors. Their terminal current is exactly Cseries*dV/dt.
+        # Retaining the otherwise floating node introduces a gmin pole.
+        occupied = set(range(len(self.voltages)))
+        observed = {"input", "output2", "primary", "mix", "driver",
+                    *(f"b{i}_out" for i in range(1, 5)),
+                    *(f"xbands.b{i}_filtered" for i in range(1, 5))}
+        occupied.update(node for name, node in self.nodes.items() if name in observed)
+        for a, b, *_ in self.resistors:
+            occupied.update((a, b))
+        for devices in self.semiconductors.values():
+            for *ports, _ in devices:
+                occupied.update(ports)
+
+        capacitors = list(self.capacitors)
+        removed = set()
+        while True:
+            incident = {}
+            for index, (a, b, _) in enumerate(capacitors):
+                incident.setdefault(a, []).append(index)
+                incident.setdefault(b, []).append(index)
+            midpoint = next((node for node, adjacent in sorted(incident.items())
+                             if node not in occupied and len(adjacent) == 2), None)
+            if midpoint is None:
+                break
+            left, right = incident[midpoint]
+            a, b, first = capacitors[left]
+            c, d, second = capacitors[right]
+            a = b if a == midpoint else a
+            c = d if c == midpoint else c
+            if a == midpoint or c == midpoint or first <= 0.0 or second <= 0.0:
+                occupied.add(midpoint)
+                continue
+            capacitors = [cap for i, cap in enumerate(capacitors) if i not in (left, right)]
+            if a != c:
+                capacitors.append((a, c, first * second / (first + second)))
+            removed.add(midpoint)
+
+        if not removed:
+            return
+        mapping = {old: new for new, old in enumerate(
+            i for i in range(max(self.nodes.values()) + 1) if i not in removed)}
+        self.nodes = {name: mapping[node] for name, node in self.nodes.items() if node in mapping}
+        self.resistors = [(mapping[a], mapping[b], g, mode) for a, b, g, mode in self.resistors]
+        self.capacitors = [(mapping[a], mapping[b], c) for a, b, c in capacitors]
+        self.semiconductors = {
+            kind: [(*[mapping[n] for n in row[:-1]], row[-1]) for row in devices]
+            for kind, devices in self.semiconductors.items()
+        }
+        self.internal = [(name, mapping[node]) for name, node in self.internal]
+
     def seeds(self, executable):
         words = list(self.nodes)
         regular = [name for name in words if name not in ("0", "record") and not name.startswith("$")]
@@ -221,9 +273,13 @@ def main():
     parser.add_argument("--ngspice", default="ngspice")
     parser.add_argument("--schedule", choices=("runtime", "flat", "partitioned", "packed"),
                         default="packed", help="Numerical elimination schedule, with the same circuit in every case")
+    parser.add_argument("--retain-series-midpoints", action="store_true",
+                        help="Keep capacitor-only midpoints for a numerical comparison")
     args = parser.parse_args()
     exporter = Export()
     exporter.rows(expanded_deck(args.ngspice, "encode"))
+    if not args.retain_series_midpoints:
+        exporter.reduce_series_capacitors()
     exporter.write(args.output, list(exporter.seeds(args.ngspice)), args.schedule)
 
 

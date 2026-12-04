@@ -1,6 +1,9 @@
 #include "Cat22.h"
 #include "Devices.h"
 
+#ifdef DSE_DEVICE_LOOKUP
+#include "BipolarLookup.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -17,6 +20,9 @@
 #endif
 
 #include "Cat22Deck.h"
+#ifdef DSE_NATIVE_DEFECT
+#include DSE_NATIVE_DEFECT
+#endif
 
 namespace dse {
 namespace {
@@ -25,6 +31,29 @@ constexpr double infinity = std::numeric_limits<double>::infinity();
 constexpr int width = deck::nodeCount - deck::knownCount;
 using NodeVector = std::array<double, deck::nodeCount>;
 using EquationVector = std::array<double, width>;
+
+#ifdef DSE_NATIVE_DEFECT
+static_assert(defect::unknowns == width && defect::trapezoidal);
+
+double dot(const double* left, const double* right, int count) noexcept {
+    int i = 0;
+    double sum = 0.0;
+#if defined(__AVX__) || defined(__AVX2__)
+    auto low = _mm256_setzero_pd();
+    auto high = _mm256_setzero_pd();
+    for (; i + 8 <= count; i += 8) {
+        low = _mm256_add_pd(low, _mm256_mul_pd(_mm256_loadu_pd(left + i), _mm256_loadu_pd(right + i)));
+        high = _mm256_add_pd(high, _mm256_mul_pd(_mm256_loadu_pd(left + i + 4), _mm256_loadu_pd(right + i + 4)));
+    }
+    alignas(32) std::array<double, 4> totals{};
+    _mm256_store_pd(totals.data(), _mm256_add_pd(low, high));
+    sum = (totals[0] + totals[1]) + (totals[2] + totals[3]);
+#endif
+    for (; i < count; ++i)
+        sum += left[i] * right[i];
+    return sum;
+}
+#endif
 
 #ifdef DSE_FIXED_SCHEDULE
 struct SparseLU {
@@ -171,6 +200,29 @@ struct SparseLU {
 
 #endif
 
+#ifdef DSE_DEVICE_LOOKUP
+struct BipolarModels {
+    std::vector<device::BipolarLookup> tables;
+    std::array<std::size_t, std::size(deck::bjts)> indices{};
+
+    BipolarModels() {
+        for (std::size_t i = 0; i < indices.size(); ++i) {
+            const auto& model = deck::bjts[i].model;
+            const auto found = std::find_if(tables.begin(), tables.end(),
+                [&model](const auto& table) { return table.model == model; });
+            indices[i] = static_cast<std::size_t>(found - tables.begin());
+            if (found == tables.end())
+                tables.emplace_back(model);
+        }
+    }
+};
+
+const BipolarModels& bipolarModels() {
+    static const BipolarModels models;
+    return models;
+}
+#endif
+
 const SparseLU& topology() {
     static const SparseLU matrix;
     return matrix;
@@ -187,6 +239,9 @@ struct Cat22::State {
     struct DeviceStamps { BranchStamp through, firstJunction, secondJunction; };
 
     const SparseLU& lu = topology();
+#ifdef DSE_DEVICE_LOOKUP
+    const BipolarModels& models = bipolarModels();
+#endif
     NodeVector x{};
     EquationVector f{}, q{}, previousQ{}, capacitorCurrent{}, rhs{};
     std::array<DeviceStamps, std::size(deck::bjts)> bjtStamps{};
@@ -202,8 +257,14 @@ struct Cat22::State {
     unsigned factorCount{};
     EquationVector inputDerivative{};
     EquationVector lastResidual{};
+#ifdef DSE_NATIVE_DEFECT
+    std::array<double, 2 * defect::taps> sourceHistory{};
+    EquationVector appliedDefect{}, nextDefect{}, acceptedDefect{};
+    int sourceHead{}, referenceMode{};
+    bool useDefect{};
+#endif
     int modeMask{};
-    unsigned failed{}, iterationCount{};
+    unsigned failed{}, iterationCount{}, subdivided{};
 
     State() {
         for (std::size_t i = 0; i < bjtStamps.size(); ++i) {
@@ -331,7 +392,11 @@ struct Cat22::State {
             const Number vbe = m.polarity * variable(x[b] - x[e], 1, 0);
             const Number vbc = m.polarity * variable(x[b] - x[c], 1, -1);
             // Independent coordinates Vbe and Vce, with emitter as reference.
+#ifdef DSE_DEVICE_LOOKUP
+            const auto result = models.tables[models.indices[i]].evaluate(vbe, vbc);
+#else
             const auto result = device::bipolar(m, vbe, vbc);
+#endif
             branch<stampJacobian>(stamps.through, Number(0.0), m.polarity * result.ce);
             branch<stampJacobian>(stamps.firstJunction, m.polarity * result.qe, m.polarity * result.be);
             branch<stampJacobian>(stamps.secondJunction, m.polarity * result.qc, m.polarity * result.bc);
@@ -355,6 +420,11 @@ struct Cat22::State {
 
         for (int i = 0; i < width; ++i)
             f[i] += alpha * (q[i] - previousQ[i]) - capacitorCurrent[i];
+#ifdef DSE_NATIVE_DEFECT
+        if (useDefect)
+            for (int i = 0; i < width; ++i)
+                f[i] -= appliedDefect[i];
+#endif
     }
 
     double residual(bool stampJacobian) noexcept {
@@ -460,7 +530,16 @@ struct Cat22::State {
             return false;
         std::copy_n(deck::dc[selection], deck::nodeCount, x.begin());
         modeMask = 1 << selection;
-        failed = 0;
+#ifdef DSE_NATIVE_DEFECT
+        referenceMode = selection;
+        useDefect = rate == defect::sampleRate && prewarpHz == 0.0;
+        sourceHead = 0;
+        sourceHistory.fill(0.0);
+        appliedDefect.fill(0.0);
+        nextDefect.fill(0.0);
+        acceptedDefect.fill(0.0);
+#endif
+        failed = subdivided = 0;
         iterationCount = 0;
         alpha = 0.0;
         previousQ.fill(0.0);
@@ -484,20 +563,90 @@ struct Cat22::State {
             // At the old state: Fnew = Fold - 2 Icap - Gsrc * change.
             for (int i = 0; i < width; ++i)
                 rhs[i] = 2.0 * capacitorCurrent[i] - lastResidual[i] + inputDerivative[i] * change;
+#ifdef DSE_NATIVE_DEFECT
+            if (useDefect)
+                for (int i = 0; i < width; ++i)
+                    rhs[i] += appliedDefect[i] - acceptedDefect[i];
+#endif
             refresh = solveStep() > 0.015;
         }
         if (!newton(14, refresh))
             return false;
         lastResidual = f;
+#ifdef DSE_NATIVE_DEFECT
+        if (useDefect)
+            acceptedDefect = appliedDefect;
+#endif
         for (int i = 0; i < width; ++i)
             capacitorCurrent[i] = alpha * (q[i] - previousQ[i]) - capacitorCurrent[i];
         previousQ = q;
         return true;
     }
 
+    bool linearReference(Mode mode, LinearReference& output) {
+        if (!prepare(44100.0, mode, 0.0))
+            return false;
+
+        auto extract = [this](std::vector<double>& coefficients) {
+            coefficients.assign(width * width, 0.0);
+            for (int a = deck::knownCount; a < deck::nodeCount; ++a) {
+                for (int b = deck::knownCount; b < deck::nodeCount; ++b) {
+                    const int slot = lu.position(a, b);
+                    if (slot >= 0)
+                        coefficients[(a - deck::knownCount) * width + b - deck::knownCount] =
+                            matrix[slot + 1];
+                }
+            }
+        };
+
+        // Difference the two Jacobian stamps at the same operating point
+        // to recover the derivative of charge, including junction charge.
+        alpha = 0.0;
+        buildStatic();
+        load<true>();
+        extract(output.conductance);
+        constexpr double chargeWeight = 1048576.0;
+        alpha = chargeWeight;
+        buildStatic();
+        load<true>();
+        extract(output.capacitance);
+        for (std::size_t i = 0; i < output.capacitance.size(); ++i)
+            output.capacitance[i] = (output.capacitance[i] - output.conductance[i]) / chargeWeight;
+        output.source.resize(width);
+        for (int i = deck::knownCount; i < deck::nodeCount; ++i)
+            output.source[i - deck::knownCount] = inputDerivative[lu.row[i]];
+        output.input = deck::input - deck::knownCount;
+        output.pin4 = deck::pin4 - deck::knownCount;
+        output.linePrimary = deck::output - deck::knownCount;
+        return true;
+    }
+
+#ifdef DSE_NATIVE_DEFECT
+    double reconstruct(double input) noexcept {
+        sourceHead = sourceHead == 0 ? defect::taps - 1 : sourceHead - 1;
+        sourceHistory[sourceHead + defect::taps] = sourceHistory[sourceHead] = input;
+        const auto* audio = sourceHistory.data() + sourceHead;
+        std::array<double, defect::rank> basis{};
+        for (int k = 0; k < defect::rank; ++k)
+            basis[k] = dot(defect::filters[referenceMode][k], audio, defect::taps);
+        for (int node = deck::knownCount; node < deck::nodeCount; ++node)
+            nextDefect[lu.row[node]] =
+                dot(defect::injections[referenceMode][node - deck::knownCount], basis.data(), defect::rank);
+        return audio[defect::delay];
+    }
+#endif
+
     double tick(double input) noexcept {
         const NodeVector before = x;
+#ifdef DSE_NATIVE_DEFECT
+        const auto defectBefore = acceptedDefect;
+        if (useDefect) {
+            input = reconstruct(input);
+            appliedDefect = nextDefect;
+        }
+#endif
         if (!advance(input)) {
+            ++subdivided;
             // Recover from a rejected timestep with bounded subdivision.
             // Retry from the same accepted state each time. Physical charge
             // and displacement current carry across a change in timestep.
@@ -514,6 +663,11 @@ struct Cat22::State {
                 accepted = true;
                 for (int step = 1; step <= parts; ++step) {
                     const double fraction = static_cast<double>(step) / parts;
+#ifdef DSE_NATIVE_DEFECT
+                    if (useDefect)
+                        for (int row = 0; row < width; ++row)
+                            appliedDefect[row] = std::lerp(defectBefore[row], nextDefect[row], fraction);
+#endif
                     if (!advance(std::lerp(before[1], input, fraction))) {
                         accepted = false;
                         break;
@@ -528,6 +682,10 @@ struct Cat22::State {
                 x = before;
                 previousQ = charge;
                 capacitorCurrent = currentState;
+#ifdef DSE_NATIVE_DEFECT
+                if (useDefect)
+                    acceptedDefect = defectBefore;
+#endif
                 ++failed;
             }
         }
@@ -548,6 +706,12 @@ double Cat22::moduleOutput() const noexcept { return state->x[deck::pin4]; }
 unsigned Cat22::failures() const noexcept { return state->failed; }
 unsigned Cat22::iterations() const noexcept { return state->iterationCount; }
 unsigned Cat22::factorizations() const noexcept { return state->factorCount; }
+unsigned Cat22::subdivisions() const noexcept { return state->subdivided; }
+
+bool Cat22::linearReference(Mode mode, LinearReference& output) {
+    auto isolated = std::make_unique<State>();
+    return isolated->linearReference(mode, output);
+}
 
 std::array<double, 4> Cat22::bandCurrents() const noexcept {
     constexpr std::array conductance{1.0 / 11000, 1.0 / 11300, 1.0 / 8870, 1.0 / 9530};
