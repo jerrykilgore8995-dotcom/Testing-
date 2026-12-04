@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from ideal_audio import BENCH, PROCESSING, make_deck, run_spice
+from sparse_plan import SparsePlan
 
 SCALES = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3,
           "k": 1e3, "meg": 1e6, "g": 1e9, "t": 1e12}
@@ -55,6 +56,7 @@ class Export:
         self.semiconductors = dict(bjt=[], fet=[], diode=[])
         self.models = {}
         self.internal = []
+        self.internal_owner = {}
 
     def node(self, name):
         if name not in self.nodes:
@@ -64,7 +66,7 @@ class Export:
     def resistor(self, a, b, ohms, mode_mask=7):
         self.resistors.append((a, b, 1 / ohms, mode_mask))
 
-    def semiconductor(self, kind, ports, name):
+    def semiconductor(self, kind, ports, name, designator):
         model_type, fields = self.models[name]
         pins = list(ports)
         series = {"bjt": ("rc", "rb", "re"), "fet": ("rd", "", "rs"),
@@ -76,6 +78,7 @@ class Export:
                 label = f"$internal{len(self.internal)}"
                 pins[index] = self.node(label)
                 self.internal.append((label, original))
+                self.internal_owner[label] = designator
                 self.resistor(original, pins[index], ohms)
         values = [fields.get(field, DEFAULTS.get(field, 0)) for field in FIELDS[kind].split()]
         if kind == "bjt":
@@ -118,7 +121,7 @@ class Export:
             elif code in ("q", "j", "d"):
                 *ports, name = tokens
                 self.semiconductor({"q": "bjt", "j": "fet", "d": "diode"}[code],
-                                   [self.node(port) for port in ports], name)
+                                   [self.node(port) for port in ports], name, key)
             elif code not in ".v":
                 raise ValueError(f"Unsupported element: {line}")
 
@@ -139,7 +142,43 @@ class Export:
                 voltage[self.nodes[node]] = voltage[external_id]
             yield voltage
 
-    def write(self, destination, seeds):
+    def partition(self):
+        names = {node: name for name, node in self.nodes.items()}
+        terminals = {"driver", "mix", *(f"xbands.b{i}_filtered" for i in range(1, 5))}
+        sections = {}
+        for node in range(len(self.voltages), max(names) + 1):
+            name = names[node]
+            owner = self.internal_owner.get(name, name)
+            band = re.search(r"(?:^b|xbands\.(?:b|xband|q))([1-4])(?:_out$|_cv_|\.|09$)", owner)
+            if name in terminals:
+                sections[node] = "ports"
+            elif band:
+                sections[node] = "band" + band[1]
+            elif name in {"record", "send", "output2", "pin12", "primary", "nr_override",
+                          "line_input", "pot_top", "output2_summing"} or re.search(
+                              r"(^|\.)(xsum|xoutput|xline)\.", owner):
+                sections[node] = "output"
+            else:
+                sections[node] = "input"
+        return sections, names
+
+    def plan(self, partitioned, packed=False):
+        groups = [row[:2] for row in self.resistors + self.capacitors]
+        groups.extend(row[:-1] for rows in self.semiconductors.values() for row in rows)
+        sections = None
+        if partitioned:
+            sections, names = self.partition()
+            for ports in groups:
+                connected = {sections[n] for n in ports
+                             if n in sections and sections[n] != "ports"}
+                if len(connected) > 1:
+                    raise ValueError("Partition removed circuit coupling at " +
+                                     ", ".join(names[n] for n in ports))
+        band_ports = [(self.nodes[f"xbands.b{i}_filtered"], self.nodes["mix"])
+                      for i in range(1, 5)] if packed else ()
+        return SparsePlan(max(self.nodes.values()) + 1, len(self.voltages), groups, sections, band_ports)
+
+    def write(self, destination, seeds, schedule):
         def values(row):
             return ", ".join(("{" + values(x) + "}") if isinstance(x, (list, np.ndarray))
                              else format(x, ".15g") for x in row)
@@ -170,16 +209,22 @@ class Export:
                     print("    {" + values(row) + "},", file=out)
                 print("};", file=out)
             print("}", file=out)
+            if schedule != "runtime":
+                print("#define DSE_FIXED_SCHEDULE 1", file=out)
+                plan = self.plan(schedule in ("partitioned", "packed"), schedule == "packed")
+                plan.emit(out, self.resistors, self.capacitors)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--ngspice", default="ngspice")
+    parser.add_argument("--schedule", choices=("runtime", "flat", "partitioned", "packed"),
+                        default="packed", help="Numerical elimination schedule, with the same circuit in every case")
     args = parser.parse_args()
     exporter = Export()
     exporter.rows(expanded_deck(args.ngspice, "encode"))
-    exporter.write(args.output, list(exporter.seeds(args.ngspice)))
+    exporter.write(args.output, list(exporter.seeds(args.ngspice)), args.schedule)
 
 
 if __name__ == "__main__":

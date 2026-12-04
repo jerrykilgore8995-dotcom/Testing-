@@ -34,9 +34,17 @@ double stimulus(int frame, int steps, int channel) {
 }
 
 int main(int argc, char** argv) {
+    if (argc > 4) {
+        std::cerr << "Usage: Cat22StereoStress [substeps [prewarp_hz [max_block_ms]]]\n";
+        return 2;
+    }
     const int substeps = argc > 1 ? std::atoi(argv[1]) : 1;
     const double prewarp = argc > 2 ? std::atof(argv[2]) : 0.0;
     if (substeps != 1 && substeps != 2 && substeps != 4)
+        return 2;
+    char* end = nullptr;
+    const double ceiling = argc == 4 ? std::strtod(argv[3], &end) : 0.0;
+    if (argc == 4 && (end == argv[3] || *end != '\0' || !std::isfinite(ceiling) || ceiling <= 0))
         return 2;
     const int steps = substeps * hostFrames;
     constexpr int blocks = 16;
@@ -46,6 +54,7 @@ int main(int argc, char** argv) {
             source[i][channel] = stimulus(static_cast<int>(i), steps, channel);
 
     bool failed = false;
+    bool exceeded = false;
     std::cout << "mode,internal_rate_hz,prewarp_hz,channels,host_frames,blocks,"
                  "nonfinite_samples,rejected_samples,peak_v,p50_ms,p99_ms,max_ms\n";
     for (int mode = 0; mode < 3; ++mode) {
@@ -71,10 +80,17 @@ int main(int argc, char** argv) {
         std::sort(elapsed.begin(), elapsed.end());
         const unsigned rejected = pair[0].failures() + pair[1].failures();
         failed |= (rejected != 0 || nonfinite != 0);
+        exceeded |= ceiling > 0.0 && elapsed.back() > ceiling;
         std::cout << mode << ',' << hostRate * substeps << ',' << prewarp << ",2,"
                   << hostFrames << ',' << blocks << ',' << nonfinite << ',' << rejected << ','
                   << peak << ',' << elapsed[blocks / 2] << ',' << elapsed.back() << ','
                   << elapsed.back() << '\n' << std::flush;
     }
-    return failed ? 4 : 0;
+    if (failed)
+        return 4;
+    if (exceeded) {
+        std::cerr << "At least one stereo block exceeded " << ceiling << " ms.\n";
+        return 5;
+    }
+    return 0;
 }

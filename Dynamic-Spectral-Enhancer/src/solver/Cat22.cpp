@@ -1,6 +1,6 @@
 #include "Cat22.h"
 #include "Devices.h"
-#include "Cat22Deck.h"
+
 
 #include <algorithm>
 #include <array>
@@ -12,6 +12,12 @@
 #include <utility>
 #include <vector>
 
+#if defined(__AVX__) || defined(__AVX2__)
+#include <immintrin.h>
+#endif
+
+#include "Cat22Deck.h"
+
 namespace dse {
 namespace {
 
@@ -20,6 +26,18 @@ constexpr int width = deck::nodeCount - deck::knownCount;
 using NodeVector = std::array<double, deck::nodeCount>;
 using EquationVector = std::array<double, width>;
 
+#ifdef DSE_FIXED_SCHEDULE
+struct SparseLU {
+    static constexpr const auto& row = schedule::row;
+    static constexpr int entries = schedule::entries;
+
+    static int position(int a, int b) noexcept { return schedule::position(a, b); }
+    static bool factor(std::span<double> matrix) noexcept { return schedule::factor(matrix.data()); }
+    static void solve(std::span<const double> matrix, EquationVector& rhs) noexcept {
+        schedule::solve(matrix.data(), rhs.data());
+    }
+};
+#else
 struct SparseLU {
     struct Update { int destination, source; };
     struct Elimination { int diagonal, firstUpdate, lastUpdate; };
@@ -115,6 +133,8 @@ struct SparseLU {
         upperStart.back() = static_cast<int>(upper.size());
     }
 
+    int position(int a, int b) const noexcept { return slot[row[a]][row[b]]; }
+
     bool factor(std::span<double> a) const noexcept {
         for (int k = 0; k < width; ++k) {
             const double pivot = a[diagonal[k]];
@@ -149,6 +169,8 @@ struct SparseLU {
     }
 };
 
+#endif
+
 const SparseLU& topology() {
     static const SparseLU matrix;
     return matrix;
@@ -174,6 +196,9 @@ struct Cat22::State {
     std::vector<double> matrix = std::vector<double>(lu.entries + 1);
     double alpha{};
     bool factorValid{};
+#ifdef DSE_FIXED_SCHEDULE
+    std::array<double, schedule::linearCount> edgeAdmittance{};
+#endif
     unsigned factorCount{};
     EquationVector inputDerivative{};
     EquationVector lastResidual{};
@@ -201,7 +226,7 @@ struct Cat22::State {
         auto index = [this](int out, int in) {
             if (lu.row[out] < 0 || lu.row[in] < 0)
                 return 0;
-            return lu.slot[lu.row[out]][lu.row[in]] + 1;
+            return lu.position(out, in) + 1;
         };
         return {lu.row[a], lu.row[b], {index(a, left), index(a, right), index(a, reference),
                                        index(b, left), index(b, right), index(b, reference)}};
@@ -209,7 +234,7 @@ struct Cat22::State {
 
     void deriv(std::vector<double>& target, int row, int column, double value) const noexcept {
         if (lu.row[row] >= 0 && lu.row[column] >= 0)
-            target[lu.slot[lu.row[row]][lu.row[column]] + 1] += value;
+            target[lu.position(row, column) + 1] += value;
     }
 
     void connect(std::vector<double>& target, int a, int b, double value) const noexcept {
@@ -266,14 +291,22 @@ struct Cat22::State {
         }
         for (const auto& c : deck::capacitors)
             connect(staticMatrix, c.a, c.b, alpha * c.c);
+#ifdef DSE_FIXED_SCHEDULE
+        const int mode = modeMask == 1 ? 0 : modeMask == 2 ? 1 : 2;
+        for (int i = 0; i < schedule::linearCount; ++i)
+            edgeAdmittance[i] = schedule::linearResistors[i][mode] + alpha * schedule::linearCaps[i];
+#endif
     }
 
     template<bool stampJacobian>
     void load() noexcept {
         if constexpr (stampJacobian)
             std::copy(staticMatrix.begin(), staticMatrix.end(), matrix.begin());
-        f.fill(0.0);
         q.fill(0.0);
+#ifdef DSE_FIXED_SCHEDULE
+        schedule::linearResidual(f.data(), x.data(), edgeAdmittance.data());
+#else
+        f.fill(0.0);
         for (int i = deck::knownCount; i < deck::nodeCount; ++i)
             f[lu.row[i]] += 1e-12 * x[i];
         for (const auto& r : deck::resistors)
@@ -281,6 +314,7 @@ struct Cat22::State {
                 current(f, r.a, r.b, r.g * (x[r.a] - x[r.b]));
         for (const auto& c : deck::capacitors)
             current(q, c.a, c.b, c.c * (x[c.a] - x[c.b]));
+#endif
 
         using Number = std::conditional_t<stampJacobian, device::Jet, double>;
         auto variable = [](double voltage, double dx, double dy) -> Number {
@@ -372,6 +406,9 @@ struct Cat22::State {
                 return false;
             }
             if (error < tolerance) {
+#ifdef DSE_FIXED_SCHEDULE
+                schedule::linearCharge(q.data(), x.data());
+#endif
                 if (refresh)
                     factorValid = false; // load overwrote the factored matrix
                 return true;

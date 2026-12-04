@@ -11,6 +11,15 @@ add_library(Cat22Circuit STATIC src/solver/Cat22.cpp)
 target_compile_features(Cat22Circuit PUBLIC cxx_std_20)
 target_include_directories(Cat22Circuit PUBLIC src/solver PRIVATE "${CAT22_DECK_DIR}")
 
+option(CAT22_ENABLE_AVX2 "Enable the packed four-band kernels on AVX2 processors" OFF)
+if(CAT22_ENABLE_AVX2)
+    if(MSVC)
+        target_compile_options(Cat22Circuit PRIVATE /arch:AVX2)
+    else()
+        target_compile_options(Cat22Circuit PRIVATE -mavx2 -mfma)
+    endif()
+endif()
+
 add_executable(Cat22Render benchmarks/Render.cpp)
 target_link_libraries(Cat22Render PRIVATE Cat22Circuit)
 
