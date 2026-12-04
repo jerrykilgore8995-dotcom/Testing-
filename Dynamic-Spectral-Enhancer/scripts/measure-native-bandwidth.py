@@ -70,6 +70,22 @@ def native_frame(renderer, mode, frequency, level, internal_rate):
     return result, int(stats["failures"])
 
 
+def bounded_frame(renderer, mode, frequency, level):
+    peak = .775 * math.sqrt(2) * 10 ** (level / 20)
+    frames = SETTLE + WINDOW + 1024
+    samples = peak * np.sin(2 * np.pi * frequency * np.arange(frames) / RATE)
+    run = subprocess.run([renderer, str(PROCESSING.index(mode))],
+                         input="\n".join(map(str, samples)), text=True, capture_output=True,
+                         timeout=30, check=True)
+    stats = dict(item.split("=") for item in run.stderr.split())
+    delay = int(stats["latency_samples"])
+    line = np.fromstring(run.stdout, sep="\n")
+    if len(line) != frames or not np.isfinite(line).all() or not 0 <= delay <= 1024:
+        raise RuntimeError("Unexpected bounded renderer output or alignment delay")
+    start = SETTLE + delay
+    return np.stack((samples[SETTLE:SETTLE + WINDOW], line[start:start + WINDOW]))
+
+
 def normalized(value, fundamental):
     return 20 * np.log10(max(abs(value) / max(abs(fundamental), 1e-30), 1e-12))
 
@@ -93,13 +109,19 @@ def examine(ngspice, renderers, mode, frequency, level):
             continue
         folded.setdefault(int(round(alias_hz / spacing)), []).append(k)
     for label, renderer, internal_rate in renderers:
-        actual, rejected = native_frame(renderer, mode, frequency, level, internal_rate)
+        if internal_rate is None:
+            actual = bounded_frame(renderer, mode, frequency, level)
+            expected_nodes = ((1, "line", 2),)
+            rejected = 0
+        else:
+            actual, rejected = native_frame(renderer, mode, frequency, level, internal_rate)
+            expected_nodes = ((1, "pin4", 1), (2, "line", 2))
         observed = np.fft.rfft(actual, axis=1)
         transfer = observed[1:, tone] / observed[0, tone]
         if not np.all(np.isfinite(transfer)) or not np.all(np.abs(transfer) > 0):
             raise RuntimeError(f"{label} returned an invalid fundamental")
-        for j, node in enumerate(("pin4", "line"), 1):
-            ratio = transfer[j-1] / expected_transfer[j-1]
+        for j, node, reference_index in expected_nodes:
+            ratio = transfer[j-1] / expected_transfer[reference_index - 1]
             yield (label, mode, frequency, level, node, "fundamental", 1, frequency,
                    20 * np.log10(abs(transfer[j-1])), 20 * np.log10(abs(ratio)),
                    np.angle(ratio, deg=True), "", "", rejected)
@@ -109,19 +131,23 @@ def examine(ngspice, renderers, mode, frequency, level):
                 yield (label, mode, frequency, level, node, "fold_bin",
                        "/".join(f"K{k}" for k in harmonics), slot * spacing, "", "", "",
                        normalized(observed[j, slot], observed[j, tone]),
-                       normalized(expected[j, slot], expected[j, tone]), rejected)
+                       normalized(expected[reference_index, slot], expected[reference_index, tone]), rejected)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--renderer", nargs=3, action="append", required=True,
+    parser.add_argument("--renderer", nargs=3, action="append", default=[],
                         metavar=("LABEL", "PATH", "INTERNAL_RATE"))
+    parser.add_argument("--bounded-renderer", nargs=2, action="append", default=[],
+                        metavar=("LABEL", "PATH"))
     parser.add_argument("--ngspice", default="ngspice")
     parser.add_argument("--mode", nargs="+", choices=PROCESSING, default=["encode"])
     parser.add_argument("--frequency", nargs="+", type=int, default=list(ANCHORS))
     parser.add_argument("--level", nargs="+", type=float, default=[-40])
     parser.add_argument("--jobs", type=int, default=3)
     args = parser.parse_args()
+    if not args.renderer and not args.bounded_renderer:
+        parser.error("Specify a nodal or bounded renderer")
     if any(f % 10 or not 0 < f <= 20000 for f in args.frequency):
         parser.error("Frequencies must be positive multiples of 10 Hz through 20 kHz")
     if any(not math.isfinite(level) for level in args.level):
@@ -131,6 +157,7 @@ def main():
         if rate not in ("44100", "88200"):
             parser.error("Use an internal rate of 44100 or 88200")
         renderers.append((label, str(Path(path).resolve()), int(rate)))
+    renderers.extend((label, str(Path(path).resolve()), None) for label, path in args.bounded_renderer)
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(("solver", "mode", "frequency_hz", "input_db_u", "node", "metric",
                      "harmonic_order", "measured_bin_hz", "gain_db", "gain_error_db",

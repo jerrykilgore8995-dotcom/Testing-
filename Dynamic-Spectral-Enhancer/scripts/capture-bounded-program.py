@@ -38,6 +38,7 @@ SIGNALS = {
               [(173, -26), (1079, -29), (3109, -30), (8293, -31), (17027, -39)], .31, .61),
     "drive-bass": ([(97, 0), (213, -9), (1073, -15)], [], 0, 0),
     "drive-bright": ([(853, -15), (4213, 0), (9173, -9), (17123, -20)], [], 0, 0),
+    "pink-noise": ([], [], 0, 0),
 }
 
 
@@ -67,9 +68,32 @@ def expression(name):
     return f"({multisine(constant)}) + ({envelope})*({multisine(changing)})"
 
 
+def stimulus(name):
+    if name != "pink-noise":
+        return f"Bstim src 0 V={{{expression(name)}}}"
+    # The actual PWL source is captured beside the outputs, so the comparison
+    # runs the same waveform even across differences in SPICE timesteps.
+    rate = 2 * RATE
+    count = round(.84 * rate)
+    time = np.arange(count) / rate
+    frequency = np.fft.rfftfreq(count, 1 / rate)
+    rng = np.random.default_rng(220441)
+    amplitude = np.where((frequency >= 25) & (frequency <= 18000), 1/np.sqrt(np.maximum(1, frequency)), 0)
+    voltage = np.fft.irfft(amplitude * np.exp(2j*np.pi*rng.random(len(frequency))), n=count)
+    voltage *= .775 * 10**(-24/20) / np.std(voltage)
+    gate = .25 * (1 + np.tanh((time - .22) / .003)) * (1 + np.tanh((.62 - time) / .003))
+    voltage *= gate
+    lines = ["Vstim src 0 PWL("]
+    for start in range(0, count, 8):
+        lines.append("+ " + " ".join(f"{t:.12g} {v:.12g}" for t, v in
+                                    zip(time[start:start+8], voltage[start:start+8], strict=True)))
+    lines.append("+ )")
+    return "\n".join(lines)
+
+
 def capture(task):
     ngspice, directory, mode, name, device_state = task
-    deck = make_deck(mode).replace("Vin src 0 DC 0 AC 1", f"Bstim src 0 V={{{expression(name)}}}")
+    deck = make_deck(mode).replace("Vin src 0 DC 0 AC 1", stimulus(name))
     length = round(.82 * RATE)
     padding = WINDOW_PADDING * (REFERENCE_RATE // RATE)
     count = length * (REFERENCE_RATE // RATE)

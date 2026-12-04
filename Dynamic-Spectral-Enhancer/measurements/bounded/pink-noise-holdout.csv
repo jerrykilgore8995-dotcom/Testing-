@@ -1,0 +1,2 @@
+mode,stimulus,relative_rms_error_pct,rms_level_error_db,stereo_p50_ms,stereo_max_ms,aligned_latency_samples
+encode,pink-noise,10.082138725484038,0.24125578698715958,1.96883,2.485,128
