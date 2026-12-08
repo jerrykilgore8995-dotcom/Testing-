@@ -91,7 +91,7 @@ private:
     struct LowerRow { int row, entry; std::vector<Update> updates; };
     std::array<std::vector<LowerRow>, size> elimination;
     std::array<std::array<int, size>, size> below{}, right{}, offsets{}, rightOffsets{};
-    std::array<int, size> diagonal{};
+    std::array<int, size> diagonal{}, order{};
     std::array<std::array<std::array<int,3>,3>,devices.size()> bipolarOffsets{};
     std::vector<std::array<int,2>> entries;
     std::array<double, size*size> coefficients{}, linearCoefficients{};

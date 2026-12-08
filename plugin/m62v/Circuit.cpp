@@ -450,16 +450,33 @@ void Circuit::analyzePattern()
     mark(drain, source);
     nBelow = {};
     nRight = {};
-    for (int i = 0; i < size; ++i)
+    // Choose a sparse elimination order once at preparation. The
+    // order avoids unnecessary fill while leaving all device stamps intact.
+    std::array<bool,size> removed{};
+    for (int step = 0; step < size; ++step)
     {
-        for (int j = i + 1; j < size; ++j)
+        int pivot = -1;
+        int smallest = size;
+        for (int node = 0; node < size; ++node)
         {
-            if (matrix[j][i] != 0.0) below[i][nBelow[i]++] = j;
-            if (matrix[i][j] != 0.0) right[i][nRight[i]++] = j;
+            if (removed[node]) continue;
+            int degree = 0;
+            for (int j = 0; j < size; ++j)
+                if (!removed[j] && j != node && (matrix[node][j] != 0.0 || matrix[j][node] != 0.0))
+                    ++degree;
+            if (degree < smallest) { smallest = degree; pivot = node; }
         }
-        for (int j = 0; j < nBelow[i]; ++j)
-            for (int k = 0; k < nRight[i]; ++k)
-                matrix[below[i][j]][right[i][k]] = 1.0;
+        order[step] = pivot;
+        removed[pivot] = true;
+        for (int j = 0; j < size; ++j)
+        {
+            if (removed[j]) continue;
+            if (matrix[j][pivot] != 0.0) below[pivot][nBelow[pivot]++] = j;
+            if (matrix[pivot][j] != 0.0) right[pivot][nRight[pivot]++] = j;
+        }
+        for (int j = 0; j < nBelow[pivot]; ++j)
+            for (int k = 0; k < nRight[pivot]; ++k)
+                matrix[below[pivot][j]][right[pivot][k]] = 1.0;
     }
     entries.clear();
     for (int row = 0; row < size; ++row)
@@ -510,15 +527,17 @@ bool Circuit::solve(double inputVolts, bool dc)
     rhs[coilIn] += inputVolts * inputConductance;
     const auto history = rhs;
     const int limit = dc ? 60 : 18;
+    Vector invPivot{};
     for (int it = 0; it < limit; ++it)
     {
         std::copy_n(linearCoefficients.begin(), entries.size(), coefficients.begin());
         rhs = history;
         bipolars(!dc);
         fet(!dc);
-        for (int i = 0; i < size; ++i)
+        for (const int i : order)
         {
             const double inverse = 1.0 / coefficients[diagonal[i]];
+            invPivot[i] = inverse;
             for (const auto& row : elimination[i])
             {
                 const double factor = coefficients[row.entry] * inverse;
@@ -528,15 +547,16 @@ bool Circuit::solve(double inputVolts, bool dc)
             }
         }
         double maxStep = 0.0;
-        for (int i = size - 1; i >= 0; --i)
+        for (auto reverse = order.rbegin(); reverse != order.rend(); ++reverse)
         {
+            const int i = *reverse;
             double value = rhs[i];
             for (int k = 0; k < nRight[i]; ++k)
             {
                 const int col = right[i][k];
                 value -= coefficients[rightOffsets[i][k]] * rhs[col];
             }
-            rhs[i] = value / coefficients[diagonal[i]];
+            rhs[i] = value * invPivot[i];
             if (!std::isfinite(rhs[i]))
             {
                 x = previous;
