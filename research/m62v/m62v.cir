@@ -1,0 +1,101 @@
+* Shure M62V Figure 6, independent ngspice reference
+* External levels are in volts. Low-side winding impedances are referred to
+* the high side. Change parameters to select port and load combinations.
+.param INLOW=0 OUTPATH=1 RSRC=75 RLOAD=33000 DIST=18 POT=1
+.param AMP=0.000141421356 FREQ=1000
+.param N=10 RHIGH=1900 RLOWREF=900 LM=240 LL=0.012 CW=35p RCORE=180k
+.func if(a,b,c) {a ? b : c}
+.param R6={if(DIST==6,5600,1e12)} RSEL={if(DIST==18,1,12000)}
+Vdry dry 0 SIN(0 {AMP} {FREQ}) AC 1
+Erefer drive 0 dry 0 {if(INLOW==1,N,1)}
+Rsource drive tin {if(INLOW==1,RSRC*N*N+RLOWREF,RSRC)}
+RtinCore tin 0 {if(INLOW==1,RCORE,1e12)}
+LtinMag tin 0 {if(INLOW==1,LM,1e12)}
+LtinLeak tin tinLeak {if(INLOW==1,LL,1p)}
+RtinWire tinLeak input {if(INLOW==1,RHIGH,1)}
+Ctin input 0 {if(INLOW==1,CW,1e-18)}
+RpotTop input wipe {max(1,50k*(1-POT))}
+RpotBot wipe 0 {max(1,50k*POT)}
+Rinput wipe coupling 33k
+Cinput coupling drain .1u
+J9 drain gate source Q5458
+Rgate gate ctl 1meg
+Rds drain source 330k
+Cds source 0 10u
+Rsb source rb 33k
+Rs0 source 0 120k
+Cstage drain b1 .01u
+Rb1 c12 b1 2.7meg
+Rc12 rb c12 3.3k
+Q1 c12 b1 e1 Q5088
+Q2 c12 e1 e2 Q5088
+Re1 e1 e2 100k
+Rfb b1 e2 1meg
+Cfb b1 e2 680p
+Re2 e2 0 4.7k
+Cdist e2 atten 2u
+Rport atten output 3.3k
+Rselector atten det {RSEL}
+R22 det 0 22k
+Rtrim det 0 {R6}
+Rdet det detin 4.7k
+Cdet detin b3 2u
+Q3 c3 b3 e3 Q5088
+Rcb3 c3 b3 470k
+Rbe3 b3 e3 120k
+Cbe3 b3 e3 .001u
+Re3 e3 0 330
+Rc3 rb c3 22k
+C34 c3 b4 2u
+Q4 c4 b4 e4 Q5088
+Rcb4 c4 b4 1meg
+Rbe4 b4 e4 220k
+Re4 e4 0 680
+Rc4 a c4 22k
+C45 c4 b5 2u
+Q5 c5 b5 e5 Q5088
+Rbias5 a b5 470k
+Rb5 b5 0 180k
+Rc5 a c5 10k
+Re5 e5 0 10k
+C56 c5 b6 2u
+C57 e5 b7 2u
+Rb6 a b6 47k
+Rb7 a b7 47k
+Re6 a e6 39
+Re7 a e7 39
+Q6 ctl b6 e6 Q3906
+Q7 ctl b7 e7 Q3906
+Cctl ctl 0 2u
+Rctl ctl 0 1meg
+C48 c4 b8 2u
+Q8 c8 b8 e8 Q5088
+Rcb8 c8 b8 680k
+Rbe8 b8 e8 150k
+Re8 e8 0 2.2k
+Rc8 a c8 10k
+Caux c8 aux 5u
+Raux aux 0 {if(OUTPATH==2,RLOAD,1e8)}
+RtoutCore output 0 {RCORE}
+RtoutMag output toutMag {RHIGH}
+LtoutMag toutMag 0 {LM}
+Ctout output 0 {CW}
+LtoutLeak output toutLeak {LL}
+RtoutWire toutLeak tout {if(OUTPATH==0,RHIGH+RLOWREF,1)}
+Rterminated tout 0 {if(OUTPATH==0,RLOAD*N*N,if(OUTPATH==1,RLOAD,1e8))}
+Eout measured 0 VALUE={if(OUTPATH==2,V(aux),if(OUTPATH==1,V(tout),V(tout)/N))}
+VA a 0 9
+Rdecouple a rb 2200
+Cdecouple rb 0 100u
+.model Q5088 NPN(IS=5.911f XTI=3 EG=1.11 VAF=62.37 BF=1122 NE=1.394 ISE=5.911f
++ IKF=14.92m XTB=1.5 BR=1.271 NC=2 ISC=0 IKR=0 RC=1.61 CJC=4.017p
++ MJC=.3174 VJC=.75 FC=.5 CJE=4.973p MJE=.4146 VJE=.75 TR=4.673n
++ TF=821.7p ITF=.35 VTF=4 XTF=7 RB=10)
+.model Q3906 PNP(IS=1.41f BF=180.7 BR=4.98 VAF=18.7 IKF=80m
++ CJE=8p CJC=4p RB=10 RC=1)
+.model Q5458 NJF(VTO=-2.882 BETA=488.9u LAMBDA=3.167m RD=1 RS=1
++ CGS=4.627p CGD=4p PB=.5 IS=181.3f FC=.5)
+.temp 27
+.options reltol=1e-5 abstol=1e-11
+.op
+.end
