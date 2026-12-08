@@ -7,11 +7,14 @@ Stereo runs two separate virtual units with common control settings.
 
 Use it as an ordinary track or bus insert in REAPER. The DAW signal is
 scaled internally for the modeled low-impedance microphone path with a
-fixed 150 Ω virtual source and 10 kΩ virtual load. This retains the
-previous default gain staging and is independent of the physical audio
-device. Use the front-panel INPUT LEVEL control to set drive. At 5,
+fixed 150 Ω virtual source and 10 kΩ virtual load. This is
+independent of the physical audio device. Use the front-panel INPUT LEVEL control to set drive. At 5,
 the modeled 50 kΩ audio-taper pot gives approximately 20 dB of attenuation
 before loading.
+
+The native solver runs at twice the host sample rate. The resampling
+filters add 50 host samples of latency, which the plug-in reports to the
+host. The master bypass includes the same delay.
 
 The native solver implements Figure 6 with component-level BJT and JFET
 nonlinearities, the dual-polarity detector, DC warm start, 9 V fixed

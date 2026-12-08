@@ -1,4 +1,4 @@
-#include "Circuit.h"
+#include "OversampledCircuit.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <algorithm>
 #include <atomic>
@@ -34,6 +34,7 @@ public:
         level = state.getRawParameterValue("level");
         distance = state.getRawParameterValue("distance");
         bypass = state.getParameter("master");
+        setLatencySamples(m62v::OversampledCircuit::latency);
     }
 
     const String getName() const override { return "M62V Audio Level Controller"; }
@@ -59,6 +60,7 @@ public:
     {
         for (auto& channel : circuit)
             channel.prepare(rate, m62v::Port{});
+        dryDelay = {};
         dial.reset(rate, 0.015);
         wet.reset(rate, 0.004);
         dial.setCurrentAndTargetValue(level->load());
@@ -112,10 +114,12 @@ private:
             for (int channel=0; channel<channels; ++channel)
             {
                 float* samples = buffer.getWritePointer(channel);
-                const double dry = samples[i];
-                auto& c = circuit[std::size_t(channel)];
+                const auto index = std::size_t(channel);
+                const double input = samples[i];
+                const double dry = dryDelay[index].push(input);
+                auto& c = circuit[index];
                 c.setInputLevel(inputLevel);
-                const double processed = c.tick(dry * inputVoltsPerSample) * samplesPerOutputVolt;
+                const double processed = c.tick(input * inputVoltsPerSample) * samplesPerOutputVolt;
                 samples[i] = float(dry + (processed - dry) * amount);
             }
         }
@@ -127,7 +131,8 @@ private:
     const double referencePeak = std::sqrt(2.0) * m62v::Circuit::rmsAtFullScale(16.0);
     const double inputVoltsPerSample = referencePeak * Decibels::decibelsToGain(-50.0);
     const double samplesPerOutputVolt = Decibels::decibelsToGain(76.0) / referencePeak;
-    std::array<m62v::Circuit, 2> circuit;
+    std::array<m62v::OversampledCircuit, 2> circuit;
+    std::array<m62v::SampleDelay<m62v::OversampledCircuit::latency>, 2> dryDelay;
     std::atomic<float> *level{}, *distance{};
     RangedAudioParameter* bypass{};
     SmoothedValue<double> dial, wet;

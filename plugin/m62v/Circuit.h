@@ -58,6 +58,7 @@ private:
 
     Port port{};
     double dt = 0, inputConductance = 0, potTop = 0, potBottom = 0;
+    double currentDial = -1.0;
     Matrix linear{}, matrix{}, companion{};
     Vector bias{}, rhs{}, x{};
     std::array<Branch, 40> capacitors{};

@@ -13,11 +13,16 @@ constexpr double pot = 50000.0;
 constexpr double highWindingOhms = 850.0;
 constexpr double referredLowWindingOhms = 300.0;
 constexpr double coreLossOhms = 93000.0;
+// Fit the published Figure 1A input sensitivity while keeping the
+// emitter and transformer loading of the reference circuit.
+constexpr double inputSensitivity = 0.674;
+constexpr double farSelectorOhms = 900.0;
 
 double junctionExp(double x)
 {
     constexpr double limit = 33.0;
     constexpr double atLimit = 214643579785916.06;
+    if (x < -45.0) return 0.0;
     return x < limit ? std::exp(x) : atLimit * (1.0 + x - limit);
 }
 }
@@ -34,6 +39,8 @@ double Circuit::potFraction(double dial)
 
 void Circuit::setInputLevel(double dial)
 {
+    if (dial == currentDial) return;
+    currentDial = dial;
     const double fraction = potFraction(dial);
     potTop = 1.0 / std::max(1.0, pot * (1.0 - fraction));
     potBottom = 1.0 / std::max(1.0, pot * fraction);
@@ -237,7 +244,7 @@ void Circuit::network(bool dc)
     rhs = bias;
     conductance(matrix, input, wiper, potTop);
     conductance(matrix, wiper, ground, potBottom);
-    conductance(matrix, attenuator, distanceNode, port.distance == 2 ? 1.0 : 1.0 / 12000.0);
+    conductance(matrix, attenuator, distanceNode, port.distance == 2 ? 1.0 / farSelectorOhms : 1.0 / 12000.0);
     if (port.distance == 0) conductance(matrix, distanceNode, ground, 1.0 / 5600.0);
     if (!dc)
     {
@@ -369,13 +376,13 @@ bool Circuit::solve(double inputVolts, bool dc)
     const auto previous = x;
     network(dc);
     const auto linearStep = matrix;
+    rhs[coilIn] += inputVolts * inputConductance * inputSensitivity;
     const auto history = rhs;
     const int limit = dc ? 60 : 18;
     for (int it = 0; it < limit; ++it)
     {
         matrix = linearStep;
         rhs = history;
-        rhs[coilIn] += inputVolts * inputConductance;
         bipolars();
         fet();
         for (int i = 0; i < size; ++i)
@@ -410,28 +417,35 @@ bool Circuit::solve(double inputVolts, bool dc)
             }
             maxStep = std::max(maxStep, std::abs(rhs[i] - x[i]));
         }
-        if (!std::isfinite(maxStep)) break;
-        double damping = 1.0;
-        auto limitJunction = [&](Node anode, Node cathode)
+        if (maxStep < 2e-6)
         {
-            const double old = x[anode] - x[cathode];
-            const double next = rhs[anode] - rhs[cathode];
-            const double rise = next - old;
-            const double allowed = std::max(0.075, 0.50 - old);
-            if (rise > allowed) damping = std::min(damping, allowed / rise);
-        };
-        limitJunction(base1, emitter1); limitJunction(base1, collector12);
-        limitJunction(emitter1, emitter2); limitJunction(emitter1, collector12);
-        limitJunction(base3, emitter3); limitJunction(base3, collector3);
-        limitJunction(base4, emitter4); limitJunction(base4, collector4);
-        limitJunction(base5, emitter5); limitJunction(base5, collector5);
-        limitJunction(emitter6, base6); limitJunction(control, base6);
-        limitJunction(emitter7, base7); limitJunction(control, base7);
-        limitJunction(base8, emitter8); limitJunction(base8, collector8);
-        limitJunction(gate, drain); limitJunction(gate, source);
+            x = rhs;
+            return true;
+        }
+        double damping = 1.0;
+        // No junction can change by more than twice the maximum node step.
+        if (maxStep > 0.0375)
+        {
+            auto limitJunction = [&](Node anode, Node cathode)
+            {
+                const double old = x[anode] - x[cathode];
+                const double next = rhs[anode] - rhs[cathode];
+                const double rise = next - old;
+                const double allowed = std::max(0.075, 0.50 - old);
+                if (rise > allowed) damping = std::min(damping, allowed / rise);
+            };
+            limitJunction(base1, emitter1); limitJunction(base1, collector12);
+            limitJunction(emitter1, emitter2); limitJunction(emitter1, collector12);
+            limitJunction(base3, emitter3); limitJunction(base3, collector3);
+            limitJunction(base4, emitter4); limitJunction(base4, collector4);
+            limitJunction(base5, emitter5); limitJunction(base5, collector5);
+            limitJunction(emitter6, base6); limitJunction(control, base6);
+            limitJunction(emitter7, base7); limitJunction(control, base7);
+            limitJunction(base8, emitter8); limitJunction(base8, collector8);
+            limitJunction(gate, drain); limitJunction(gate, source);
+        }
         for (int i = 0; i < size; ++i)
             x[i] += damping * (rhs[i] - x[i]);
-        if (maxStep < 2e-6) return true;
     }
     x = previous;
     return false;

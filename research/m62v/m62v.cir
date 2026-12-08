@@ -3,12 +3,13 @@
 * the high side. Change parameters to select port and load combinations.
 .param INLOW=0 OUTPATH=1 RSRC=75 RLOAD=33000 DIST=18 POT=1
 .param CALIBRATED=1
+.param SENSITIVITY={if(CALIBRATED==1,0.674,1)}
 .param AMP=0.000141421356 FREQ=1000
 .param N=10 RHIGH=850 RLOWREF=300 LM=240 LL=0.012 CW=35p RCORE=93k
 .func if(a,b,c) {a ? b : c}
-.param R6={if(DIST==6,5600,1e12)} RSEL={if(DIST==18,1,12000)}
+.param R6={if(DIST==6,5600,1e12)} RSEL={if(DIST==18,if(CALIBRATED==1,900,1),12000)}
 Vdry dry 0 SIN(0 {AMP} {FREQ}) AC 1
-Erefer drive 0 dry 0 {if(INLOW==1,N,1)}
+Erefer drive 0 dry 0 {SENSITIVITY*if(INLOW==1,N,1)}
 Rsource drive tin {if(INLOW==1,RSRC*N*N+RLOWREF,RSRC)}
 RtinCore tin 0 {if(INLOW==1,RCORE,1e12)}
 LtinMag tin 0 {if(INLOW==1,LM,1e12)}

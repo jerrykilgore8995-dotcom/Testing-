@@ -1,4 +1,4 @@
-#include "Circuit.h"
+#include "OversampledCircuit.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -18,7 +18,7 @@ double vt(double dbv) { return std::sqrt(2.0) * std::pow(10.0, dbv / 20.0); }
 double db(double volts) { return 20.0 * std::log10(std::max(1e-25, volts)); }
 
 struct Measurement { double level, phase, thd, control; };
-Measurement sine(m62v::Circuit& c, double level, double hz, double settle)
+Measurement sine(m62v::OversampledCircuit& c, double level, double hz, double settle)
 {
     const double angle = 2 * pi * hz / fs;
     const int warm = static_cast<int>(settle * fs);
@@ -31,10 +31,11 @@ Measurement sine(m62v::Circuit& c, double level, double hz, double settle)
         const double a = angle * i;
         const auto y = c.tick(amplitude * std::sin(a));
         if (i < 0) continue;
+        const double alignedPhase = angle * (i - m62v::OversampledCircuit::latency);
         for (int k = 1; k <= 20 && k * hz < fs / 2; ++k)
         {
-            real[k-1] += y * std::sin(k*a);
-            imag[k-1] += y * std::cos(k*a);
+            real[k-1] += y * std::sin(k*alignedPhase);
+            imag[k-1] += y * std::cos(k*alignedPhase);
         }
     }
     const double fundamental = std::hypot(real[0], imag[0]);
@@ -47,14 +48,14 @@ Measurement sine(m62v::Circuit& c, double level, double hz, double settle)
 }
 struct Timing { double attack, recovery; };
 
-double thresholdFor(m62v::Circuit& reference, int distance)
+double thresholdFor(m62v::OversampledCircuit& reference, int distance)
 {
     const auto linearGain = sine(reference, -85, 1000, 0.15).level + 85.0;
     const auto plateau = sine(reference, -36 + (2-distance)*6.0, 1000, 0.25).level;
     return plateau - linearGain;
 }
 
-Timing steps(m62v::Circuit& c, double lowDbv, double highDbv)
+Timing steps(m62v::OversampledCircuit& c, double lowDbv, double highDbv)
 {
     // Zero-crossing 1 kHz steps. One half-cycle fits the specified
     // attack window. Keep the zero-crossing direction fixed across tests.
@@ -62,12 +63,14 @@ Timing steps(m62v::Circuit& c, double lowDbv, double highDbv)
     constexpr int halfCycles = 8000;
     std::vector<double> peak(halfCycles, 0.0), energy(halfCycles, 0.0);
     const double lo = vt(lowDbv), hi = vt(highDbv);
-    for (int i = 0; i < int(halfCycles * fs / (2*carrier)); ++i)
+    for (int i = 0; i < int(halfCycles * fs / (2*carrier)) + m62v::OversampledCircuit::latency; ++i)
     {
         const double t = i / fs;
         const bool loud = t >= 1.0 && t < 2.0;
-        const auto at = std::size_t(t * 2 * carrier);
         const auto y = c.tick((loud ? hi : lo) * std::sin(2*pi*carrier*t));
+        const int aligned = i - m62v::OversampledCircuit::latency;
+        if (aligned < 0) continue;
+        const auto at = std::size_t(aligned * (2.0 * carrier / fs));
         peak[at] += y*y;
         energy[at] += 1.0;
     }
@@ -103,7 +106,7 @@ int main(int argc, char** argv)
     if (argc > 1 && std::string(argv[1]) == "--bench")
     {
         constexpr std::size_t blocks = 180, samplesPerBlock = 512;
-        std::array<Circuit, 2> c;
+        std::array<OversampledCircuit, 2> c;
         for (auto& channel : c) channel.prepare(fs, Port{});
         std::array<double,blocks> duration{};
         std::array<double,samplesPerBlock> x{};
@@ -136,40 +139,54 @@ int main(int argc, char** argv)
     }
     if (argc > 1 && std::string(argv[1]) == "--timing")
     {
-        std::cout << "distance_in,inferred_threshold_dbv,attack_ms,recovery_ms,failed_samples\n";
+        std::cout << "distance_in,inferred_threshold_dbv,target_threshold_dbv,error_db,attack_ms,recovery_ms,failed_samples\n";
+        bool passed = true;
         for (int d=0; d<3; ++d)
         {
-            Circuit c;
+            OversampledCircuit c;
             const Port p{75.0,33000.0,d,false,1};
             c.prepare(fs,p);
             const double threshold = thresholdFor(c,d);
             c.prepare(fs,p);
-            const auto t = steps(c,threshold,threshold+20.0);
-            std::cout << 6+d*6 << ',' << threshold << ',' << t.attack << ','
+            const double target = -44.0 - 6.0 * d;
+            const auto t = steps(c,target,target+20.0);
+            std::cout << 6+d*6 << ',' << threshold << ',' << target << ','
+                      << threshold - target << ',' << t.attack << ','
                       << t.recovery << ',' << c.failures() << '\n';
+            passed &= std::abs(threshold - target) <= 0.25 && c.failures() == 0;
         }
-        return 0;
+        return passed ? 0 : 1;
     }
     std::cout << "distance,frequency_hz,input_dbv,output_dbv,gain_db,phase_deg,thd_percent,control_v,failed_samples\n";
-    const auto print = [](int distance, double level, double hz, Circuit& c, double settle)
+    const auto print = [](int distance, double level, double hz, OversampledCircuit& c, double settle)
     {
         const auto m = sine(c, level, hz, settle);
         std::cout << distance << ',' << hz << ',' << level << ',' << m.level << ','
                   << m.level-level << ',' << m.phase << ',' << m.thd << ',' << m.control
                   << ',' << c.failures() << '\n';
     };
+    if (argc > 1 && std::string(argv[1]) == "--line-response")
+    {
+        for (const auto hz : {40., 100., 1000., 5000., 10000., 15000., 20000.})
+        {
+            OversampledCircuit c;
+            c.prepare(fs, Port{150.0,10000.0,2,true,0});
+            print(18,-100,hz,c,0.25);
+        }
+        return 0;
+    }
     for (int distance = 0; distance < 3; ++distance)
     {
         for (const auto level : {-80., -64., -56., -50., -44., -38., -32., -26., -20., -14., -8.})
         {
-            Circuit c;
+            OversampledCircuit c;
             c.prepare(fs, Port{75.0,33000.0,distance,false,1});
             print(6 + distance*6, level, 1000, c, 0.50);
         }
     }
     for (const auto hz : {40., 100., 1000., 5000., 10000., 15000., 20000.})
     {
-        Circuit c;
+        OversampledCircuit c;
         c.prepare(fs, Port{75.0,33000.0,2,false,1});
         print(18,-80,hz,c,0.25);
     }
