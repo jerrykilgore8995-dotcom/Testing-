@@ -2,24 +2,16 @@
 
 An unbranded VST3 of the vintage M62V hardware. The front keeps the
 0–10 INPUT LEVEL control, three DISTANCE SELECTOR positions and
-MASTER CONTROL. Click AUDIO LEVEL CONTROLLER to open the rear/DAW
-settings. The master switch is a short crossfaded, unity DAW bypass.
-Stereo runs two separate virtual units, with common control settings.
+MASTER CONTROL. The master switch is a short crossfaded, unity DAW bypass.
+Stereo runs two separate virtual units with common control settings.
 
-Default DAW setup uses the +16 dBu D/A reference published for the
-ADA8200 and the +16 dBu maximum output on the UMC1820, a virtual 50 dB
-mic pad, a 150 Ω pad output impedance, and a 10 kΩ virtual return load.
-The UMC1820 and ADA8200 A/D choices use published nominal limits and
-assume those limits correspond to full scale at the documented setting.
-A physical gain or pad change moves that reference. The 20 kΩ choice
-models the ADA8200 balanced line-input load. The 33 kΩ and 47 kΩ
-positions are the Shure microphone and aux curve measurement loads.
-
-The software reference uses a full-scale sine convention. Under the
-+16 dBu D/A reference, a sine with a digital peak of −18 dBFS is −2 dBu
-RMS before the virtual pad. The +76 dB low-mic, +56 dB hi-mic and
-−2 dB aux return gains are DAW gain staging outside the circuit. Input
-Level 5 is approximately 20 dB down in the 50 kΩ pot law before loading.
+Use it as an ordinary track or bus insert in REAPER. The DAW signal is
+scaled internally for the modeled low-impedance microphone path with a
+fixed 150 Ω virtual source and 10 kΩ virtual load. This retains the
+previous default gain staging and is independent of the physical audio
+device. Use the front-panel INPUT LEVEL control to set drive. At 5,
+the modeled 50 kΩ audio-taper pot gives approximately 20 dB of attenuation
+before loading.
 
 The native solver implements Figure 6 with component-level BJT and JFET
 nonlinearities, the dual-polarity detector, DC warm start, 9 V fixed

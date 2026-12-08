@@ -19,20 +19,7 @@ State::ParameterLayout parameters()
                    NormalisableRange<float>{0, 10, 0.01f}, 5.0f),
                std::make_unique<Choice>(ParameterID{"distance", 1}, "Distance Selector",
                    StringArray{"6 inches", "12 inches", "18 inches"}, 1),
-               std::make_unique<AudioParameterBool>(ParameterID{"master", 1}, "Master Bypass", false),
-               std::make_unique<Choice>(ParameterID{"calibration", 1}, "Converter Reference",
-                   StringArray{"UMC1820 / ADA8200 DAC (+16 dBu)", "UMC1820 nominal line input (+11 dBu)",
-                               "ADA8200 nominal line input (+26 dBu)"}, 0),
-               std::make_unique<Choice>(ParameterID{"input", 1}, "Input Impedance",
-                   StringArray{"Low (balanced)", "High (unbalanced)"}, 0),
-               std::make_unique<Choice>(ParameterID{"output", 1}, "Output",
-                   StringArray{"Low mic", "High mic", "Aux"}, 0),
-               std::make_unique<Choice>(ParameterID{"load", 1}, "Output Termination",
-                   StringArray{"10 kOhm", "20 kOhm", "33 kOhm", "47 kOhm"}, 0),
-               std::make_unique<Float>(ParameterID{"pad", 1}, "Virtual Input Pad (dB)",
-                   NormalisableRange<float>{-70, -15, 0.1f}, -50.0f),
-               std::make_unique<Float>(ParameterID{"trim", 1}, "DAW Return Trim (dB)",
-                   NormalisableRange<float>{-30, 24, 0.1f}, 0.0f));
+               std::make_unique<AudioParameterBool>(ParameterID{"master", 1}, "Master Bypass", false));
     return layout;
 }
 
@@ -46,12 +33,6 @@ public:
     {
         level = state.getRawParameterValue("level");
         distance = state.getRawParameterValue("distance");
-        calibration = state.getRawParameterValue("calibration");
-        input = state.getRawParameterValue("input");
-        output = state.getRawParameterValue("output");
-        load = state.getRawParameterValue("load");
-        pad = state.getRawParameterValue("pad");
-        trim = state.getRawParameterValue("trim");
         bypass = state.getParameter("master");
     }
 
@@ -76,29 +57,12 @@ public:
 
     void prepareToPlay(double rate, int) override
     {
-        sampleRate = rate;
-        // Prepare every rear-panel path outside the audio callback. Only the
-        // selected path is evaluated as each channel's audio comes through.
-        constexpr std::array<double,4> loads{10000.0, 20000.0, 33000.0, 47000.0};
-        for (std::size_t in = 0; in < paths.size(); ++in)
-            for (std::size_t out = 0; out < paths[in].size(); ++out)
-                for (std::size_t term = 0; term < loads.size(); ++term)
-                    for (auto& channel : paths[in][out][term])
-                        channel.prepare(rate, {in == 0 ? 150.0 : 75.0, loads[term], 1, in == 0, int(out)});
-        activeInput = int(input->load());
-        activeOutput = int(output->load());
-        activeLoad = int(load->load());
-        drive.reset(rate, 0.015);
-        makeup.reset(rate, 0.015);
+        for (auto& channel : circuit)
+            channel.prepare(rate, m62v::Port{});
         dial.reset(rate, 0.015);
         wet.reset(rate, 0.004);
-        drive.setCurrentAndTargetValue(driveVolts(activeInput));
-        makeup.setCurrentAndTargetValue(returnGain(activeOutput));
         dial.setCurrentAndTargetValue(level->load());
         wet.setCurrentAndTargetValue(bypass->getValue() < 0.5f ? 1.0 : 0.0);
-        lastWet.fill(0.0);
-        previousWet.fill(0.0);
-        switchFade = 0;
     }
 
     void releaseResources() override {}
@@ -131,80 +95,42 @@ public:
     State state;
 
 private:
-    double reference() const
-    {
-        constexpr std::array<double,3> refs{16., 11., 26.};
-        return m62v::Circuit::rmsAtFullScale(refs[std::size_t(calibration->load())]);
-    }
-
-    double driveVolts(int in) const
-    {
-        // Hi mode bypasses the 1:10 transformer, so move the virtual pad
-        // reference by the same 20 dB while preserving the different loading.
-        return std::sqrt(2.0) * reference()
-             * Decibels::decibelsToGain(double(pad->load()) + (in == 1 ? 20.0 : 0.0), -120.0);
-    }
-
-    double returnGain(int out) const
-    {
-        constexpr std::array<double,3> nominalMakeup{76., 56., -2.};
-        return Decibels::decibelsToGain(nominalMakeup[std::size_t(out)] + trim->load())
-               / (std::sqrt(2.0) * reference());
-    }
-
     void render(AudioBuffer<float>& buffer, bool isBypassed)
     {
         ScopedNoDenormals flag;
-        const int nextInput = int(input->load()), nextOutput = int(output->load()), nextLoad = int(load->load());
-        if (nextInput != activeInput || nextOutput != activeOutput || nextLoad != activeLoad)
-        {
-            previousWet = lastWet;
-            switchFade = std::max(1, int(sampleRate * 0.004));
-            activeInput = nextInput;
-            activeOutput = nextOutput;
-            activeLoad = nextLoad;
-            drive.setCurrentAndTargetValue(driveVolts(activeInput));
-            makeup.setCurrentAndTargetValue(returnGain(activeOutput));
-        }
-        auto& path = paths[std::size_t(activeInput)][std::size_t(activeOutput)][std::size_t(activeLoad)];
         const int position = int(distance->load());
-        for (auto& c : path) c.setDistance(position);
+        for (auto& channel : circuit)
+            channel.setDistance(position);
         wet.setTargetValue(isBypassed ? 0.0 : 1.0);
-        drive.setTargetValue(driveVolts(activeInput));
-        makeup.setTargetValue(returnGain(activeOutput));
         dial.setTargetValue(level->load());
         const int length = buffer.getNumSamples();
         const int channels = std::min(getTotalNumInputChannels(), buffer.getNumChannels());
         for (int i=0; i<length; ++i)
         {
             const double amount = wet.getNextValue();
-            const double in = drive.getNextValue();
-            const double out = makeup.getNextValue();
             const double inputLevel = dial.getNextValue();
-            const double transition = switchFade > 0 ? switchFade / (sampleRate * 0.004) : 0.0;
-            if (switchFade > 0) --switchFade;
             for (int channel=0; channel<channels; ++channel)
             {
                 float* samples = buffer.getWritePointer(channel);
                 const double dry = samples[i];
-                auto& c = path[std::size_t(channel)];
+                auto& c = circuit[std::size_t(channel)];
                 c.setInputLevel(inputLevel);
-                const double processed = c.tick(dry * in) * out;
-                lastWet[std::size_t(channel)] = processed + transition * (previousWet[std::size_t(channel)] - processed);
-                samples[i] = float(dry + (lastWet[std::size_t(channel)] - dry) * amount);
+                const double processed = c.tick(dry * inputVoltsPerSample) * samplesPerOutputVolt;
+                samples[i] = float(dry + (processed - dry) * amount);
             }
         }
         for (int channel=channels; channel<buffer.getNumChannels(); ++channel)
             buffer.clear(channel, 0, length);
     }
 
-    std::array<std::array<std::array<std::array<m62v::Circuit, 2>, 4>, 3>, 2> paths;
-    std::array<double, 2> lastWet{}, previousWet{};
-    std::atomic<float> *level{}, *distance{}, *calibration{}, *input{}, *output{}, *load{}, *pad{}, *trim{};
+    // Fixed DAW scaling preserves the original default gain staging.
+    const double referencePeak = std::sqrt(2.0) * m62v::Circuit::rmsAtFullScale(16.0);
+    const double inputVoltsPerSample = referencePeak * Decibels::decibelsToGain(-50.0);
+    const double samplesPerOutputVolt = Decibels::decibelsToGain(76.0) / referencePeak;
+    std::array<m62v::Circuit, 2> circuit;
+    std::atomic<float> *level{}, *distance{};
     RangedAudioParameter* bypass{};
-    SmoothedValue<double> drive, makeup, dial, wet;
-    double sampleRate = 44100.0;
-    int activeInput = 0, activeOutput = 0, activeLoad = 0, switchFade = 0;
+    SmoothedValue<double> dial, wet;
 };
 
 class PanelLook final : public LookAndFeel_V4
@@ -305,14 +231,8 @@ public:
         addAndMakeVisible(level);
         addAndMakeVisible(distance);
         addAndMakeVisible(master);
-        addAndMakeVisible(setup);
         distance.setTooltip("Distance Selector. Click a marking or cycle through the three positions.");
         master.setTooltip("Master Control. Click to toggle DAW bypass.");
-        setup.setName("Rear panel and DAW calibration");
-        setup.setTooltip("Rear panel and DAW calibration");
-        setup.setColour(TextButton::buttonColourId, Colours::transparentBlack);
-        setup.setColour(ComboBox::outlineColourId, Colours::transparentBlack);
-        setup.onClick = [this] { showRear(!rear.isVisible()); };
         distance.onClick = [this]
         {
             write("distance", float((int(read("distance")) + 1) % 3));
@@ -327,8 +247,6 @@ public:
             b.onClick = [this,i] { write("distance", float(i)); };
             addAndMakeVisible(b);
         }
-        addChildComponent(rear);
-        setupRear();
         timerCallback();
         startTimerHz(24);
     }
@@ -392,22 +310,12 @@ public:
         level.setBounds(43,30,102,86);
         distance.setBounds(339,53,60,22);
         master.setBounds(690,47,29,38);
-        setup.setBounds(426,15,202,23);
         labels[0].setBounds(285,82,64,20);
         labels[1].setBounds(349,82,41,20);
         labels[2].setBounds(390,82,78,20);
-        rear.setBounds(13,9,714,137);
     }
 
 private:
-    struct Rear final : Component
-    {
-        void paint(Graphics& g) override
-        {
-            g.fillAll(Colour(0xff292a29));
-        }
-    };
-
     void timerCallback() override
     {
         distance.setPosition(int(read("distance")));
@@ -424,70 +332,13 @@ private:
         timerCallback();
     }
 
-    void showRear(bool visible)
-    {
-        rear.setVisible(visible);
-        if (visible) rear.toFront(true);
-    }
-
-    void setupRear()
-    {
-        const std::array<const char*,4> ids{"calibration","input","output","load"};
-        const std::array<const char*,4> titles{"Converter reference","Input impedance","Output path","Output load"};
-        const std::array<int,4> xs{16,283,437,574};
-        const std::array<int,4> ws{250,138,120,123};
-        for (std::size_t i=0;i<ids.size();++i)
-        {
-            auto& c = rearBoxes[i];
-            auto* p = dynamic_cast<AudioParameterChoice*>(state.getParameter(ids[i]));
-            c.addItemList(p->choices,1);
-            c.setName(titles[i]);
-            c.setBounds(xs[i],35,ws[i],25);
-            rear.addAndMakeVisible(c);
-            auto& title = rearLabels[i];
-            title.setText(titles[i],dontSendNotification);
-            title.setBounds(xs[i],13,ws[i],20);
-            rear.addAndMakeVisible(title);
-            boxAttachments[i] = std::make_unique<State::ComboBoxAttachment>(state,ids[i],c);
-        }
-        for (std::size_t i=0;i<rearSliders.size();++i)
-        {
-            auto& s = rearSliders[i];
-            const auto* title = i == 0 ? "Virtual input pad" : "DAW return trim";
-            const auto* id = i == 0 ? "pad" : "trim";
-            const int x = 16 + 322 * int(i);
-            s.setSliderStyle(Slider::LinearHorizontal);
-            s.setTextBoxStyle(Slider::TextBoxRight,false,62,20);
-            s.setTextValueSuffix(" dB");
-            s.setName(title);
-            rearLabels[i+4].setText(title,dontSendNotification);
-            rearLabels[i+4].setBounds(x,68,220,19);
-            rear.addAndMakeVisible(rearLabels[i+4]);
-            s.setBounds(x,90,283,24);
-            rear.addAndMakeVisible(s);
-            sliderAttachments[i] = std::make_unique<State::SliderAttachment>(state,id,s);
-        }
-        close.setButtonText("Front panel");
-        close.setBounds(615,91,83,23);
-        close.onClick = [this] { showRear(false); };
-        rear.addAndMakeVisible(close);
-    }
-
     State& state;
     PanelLook look;
     Slider level;
     SlideButton distance{"Distance Selector",false,1}, master{"Master Control",true,0};
-    TextButton setup;
     std::array<TextButton,3> labels;
     State::SliderAttachment levelAttachment;
     TooltipWindow tooltips{this, 700};
-    Rear rear;
-    TextButton close;
-    std::array<ComboBox,4> rearBoxes;
-    std::array<Label,6> rearLabels;
-    std::array<Slider,2> rearSliders;
-    std::array<std::unique_ptr<State::ComboBoxAttachment>,4> boxAttachments;
-    std::array<std::unique_ptr<State::SliderAttachment>,2> sliderAttachments;
 };
 
 AudioProcessorEditor* Processor::createEditor() { return new Editor(*this); }
