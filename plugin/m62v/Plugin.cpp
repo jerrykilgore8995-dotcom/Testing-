@@ -28,7 +28,7 @@ State::ParameterLayout parameters()
                std::make_unique<Choice>(ParameterID{"output", 1}, "Output",
                    StringArray{"Low mic", "High mic", "Aux"}, 0),
                std::make_unique<Choice>(ParameterID{"load", 1}, "Output Termination",
-                   StringArray{"10 kΩ", "20 kΩ", "33 kΩ", "47 kΩ"}, 0),
+                   StringArray{"10 kOhm", "20 kOhm", "33 kOhm", "47 kOhm"}, 0),
                std::make_unique<Float>(ParameterID{"pad", 1}, "Virtual Input Pad (dB)",
                    NormalisableRange<float>{-70, -15, 0.1f}, -50.0f),
                std::make_unique<Float>(ParameterID{"trim", 1}, "DAW Return Trim (dB)",
@@ -311,7 +311,7 @@ public:
         setup.setName("Rear panel and DAW calibration");
         setup.setTooltip("Rear panel and DAW calibration");
         setup.setColour(TextButton::buttonColourId, Colours::transparentBlack);
-        setup.setColour(TextButton::buttonOnColourId, Colours::transparentBlack);
+        setup.setColour(ComboBox::outlineColourId, Colours::transparentBlack);
         setup.onClick = [this] { showRear(!rear.isVisible()); };
         distance.onClick = [this]
         {
@@ -321,9 +321,9 @@ public:
         for (std::size_t i=0;i<labels.size();++i)
         {
             auto& b = labels[i];
-            b.setButtonText(StringArray{"6\" OR LESS", "12\"", "18\" OR MORE"}[int(i)]);
+            b.setName(StringArray{"6 inches or less", "12 inches", "18 inches or more"}[int(i)]);
             b.setColour(TextButton::buttonColourId, Colours::transparentBlack);
-            b.setColour(TextButton::textColourOffId, Colour(0xff232421));
+            b.setColour(ComboBox::outlineColourId, Colours::transparentBlack);
             b.onClick = [this,i] { write("distance", float(i)); };
             addAndMakeVisible(b);
         }
@@ -359,6 +359,9 @@ public:
         label("AUDIO LEVEL CONTROLLER",428,17,198,19,10.5f);
         label("INPUT LEVEL",49,116,90,15,9.0f);
         label("DISTANCE SELECTOR",297,110,143,16,9.0f);
+        label("6\" OR LESS",285,85,64,13,7.8f);
+        label("12\"",349,85,41,13,7.8f);
+        label("18\" OR MORE",390,85,78,13,7.8f);
         label("LEVEL LOC",630,48,65,12,8.5f);
         label("BYPASS",635,76,57,12,8.5f);
         label("MASTER",666,107,59,12,8.5f);

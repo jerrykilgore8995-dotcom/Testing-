@@ -53,7 +53,11 @@ correspond to Shure's nominal 300 Ω, 50 kΩ, <50 Ω, 3.3 kΩ and 10 kΩ.
 The tests use a below-threshold point with the input pot at 10. In the
 native high-input, high-mic test the response stays within ±1 dB of 1 kHz
 from 40 Hz to 20 kHz. THD remains under 2% at the sampled 1 kHz points.
-The single-rate solver warps phase near Nyquist. The transformer
+At 1 kHz, the native solver and calibrated ngspice deck differ by
+at most 0.051 dB in fundamental level and 0.11 percentage points in THD
+over the sampled grid. At 20 kHz, the single-rate solver measures
+about 30° more phase lag and 0.53 dB less amplitude than ngspice.
+The transformer
 estimates do not establish core saturation or exact physical-unit THD.
 
 Run `M62VMeasure` for the static CSV, `M62VMeasure --timing`
