@@ -3,7 +3,9 @@
 - [Shure M62V data sheet, Figure 1 transfer, Figure 6 schematic and parts](https://pubs.shure.com/view/guide/M62V/en-US.pdf)
 - [onsemi 2N5088 datasheet and SPICE model](https://www.onsemi.com/download/data-sheet/pdf/2n5088-d.pdf)
 - [Fairchild TIS93 datasheet](https://www.mouser.com/datasheet/2/308/TIS93-1124342.pdf)
-- [2N5458 published model-card listing](https://www.diyaudio.com/community/threads/ltspice-in-audio-design.358653/page-3)
+- [onsemi original 2N5458 datasheet](https://www.onsemi.com/download/data-sheet/pdf/2n5457-d.pdf)
+- [Diodes Incorporated MMBT4403 model](https://www.diodes.com/spice/download/2965/MMBT4403.spice.txt)
+- [InterFET 2N5485-H SPICE card, CTC-023](https://interfet.com/wp-content/uploads/jfet-spice-modeling-ctc-023-interfet.pdf)
 - [UMC1820 specifications](https://behringer.com/en/products/0805-AAN)
 - [ADA8200 specifications](https://behringer.com/en/products/0800-AAB)
 
@@ -35,25 +37,35 @@ as isolated from external ground currents, leaving no current through
 the schematic's 10 Ω chassis-to-common connection. The DAW master
 switch provides crossfaded dry bypass.
 
-| Distance | Shure threshold | Native threshold |
-|---|---:|---:|
-| 6 inches | −44 dBV | −46.04 dBV |
-| 12 inches | −50 dBV | −52.00 dBV |
-| 18 inches | −56 dBV | −58.73 dBV |
+## Device models and validation
 
-The reported native threshold is the intersection of the low-level
-linear gain and the regulated output estimate sampled 20 dB above the
-factory target. The dynamic measurement starts at the inferred threshold,
-steps up 20 dB for one second and then steps back. It uses a 1 kHz sine,
-a positive-going zero crossing, a 75 Ω source, a 33 kΩ high-mic load
-and delay-aligned half-cycle RMS windows. The CSV includes the gain
-error at Shure's 0.5 ms and 700 ms checkpoints, the first window within
-2 dB, and an additional 4 ms or 20 ms hold check. The stock-value model
-misses the attack checkpoint and falls inside the recovery band earlier
-than Shure's nominal recovery time. The figures describe this model
-and its fixture. The transistor models and transformer equivalent
-are approximations, and the test has not been verified on a physical
-M62V.
+Figure 6 lists selected high-gain NPN devices similar to the 2N5088
+for Q1–Q5 and Q8. The onsemi card is used for those positions. The
+original Q6/Q7 TIS93 and Q9 2N5458 are represented by manufacturer
+cards for the Diodes Incorporated MMBT4403 and InterFET 2N5485-H.
+The substitutions are within the original parts' intended operating
+class and retain the Figure 6 circuit and component values. The
+2N5485-H is an upper-current 2N5485 model rather than a card for an
+interchangeable, measured 2N5458. The device cards describe the named
+manufacturer's silicon. No physical M62V was characterized for this build.
+
+The native solver evaluates Gummel–Poon BJT transport and junction
+charge, including bias-dependent forward transit charge, reverse
+transit charge and internal terminal resistances. It evaluates the
+InterFET JFET card with nonlinear gate junction charge. Depletion charge
+uses cubic interpolation within its tabulated region and the analytical
+expression outside. Both simulators run at 27 °C. The native engine is
+deterministic and omits noise and temperature variation.
+
+The native threshold is the intersection of low-level linear gain and
+the regulated output estimate at 20 dB above the published knee.
+The timing harness uses a 1 kHz sine, a 75 Ω source, a 33 kΩ high-mic
+load, a positive-going zero crossing and delay-aligned half-cycle RMS
+windows. It measures the +20 dB step from either the inferred threshold
+or Shure's listed input voltage, then returns to that voltage. The CSV
+reports checkpoint gain errors, first entrance into the 2 dB band,
+and an additional 4 ms or 20 ms hold check. Neither the knee nor the
+timing checkpoint is tuned to the datasheet.
 
 The solver runs at 2× with 50 host samples of combined resampling delay.
 Reported phase subtracts that delay. Shure specifies a 40 Hz to 20 kHz
@@ -61,7 +73,8 @@ amplitude tolerance of ±2 dB. The comparison script can also check the
 native results against the SPICE deck.
 
 Run `M62VMeasure` for the static CSV, `M62VMeasure --timing`
-for the step check, `M62VMeasure --line-response` for the loaded
+for the step check, `M62VMeasure --factory-timing` for the published
+step voltages, `M62VMeasure --line-response` for the loaded
 DAW path, and `M62VMeasure --bench` for the stereo 512-sample test. Optional independent comparison with Python and NumPy:
 
 ```console

@@ -18,12 +18,15 @@ host. The master bypass includes the same delay.
 
 The native solver implements Figure 6 with component-level BJT and JFET
 nonlinearities, the dual-polarity detector, DC warm start, 9 V fixed
-supply, B+ decoupling, and a loaded transformer equivalent. A reduced
-Gummel–Poon implementation uses the 2N5088 datasheet values for the main
-BJT terms. A 2N3906 estimate substitutes for TIS93. The Q9 model uses a
-published 2N5458 model-card sample. The detector uses the Figure 6
+supply, B+ decoupling, and a loaded transformer equivalent. The native engine implements the manufacturer model cards at 27 °C,
+including internal series resistances, nonlinear junction charge,
+transit-time charge storage, Early effect and high-current gain
+roll-off. Q1–Q5 and Q8 use onsemi's 2N5088 card. Q6/Q7 use the Diodes
+Incorporated MMBT4403 card as a TIS93 substitute. Q9 uses InterFET's
+2N5485-H card as a 2N5458 substitute. The detector keeps the Figure 6
 2 µF capacitor and 1 MΩ return to circuit common. The transformer uses
-a linear equivalent with estimated winding and core parameters. Device noise and battery aging are omitted.
+a linear equivalent with estimated winding and core parameters.
+Temperature drift, device noise and battery aging are omitted.
 See the [reference circuit and measurements](../../research/m62v/README.md).
 
 ## Build

@@ -1,13 +1,15 @@
 #include "Circuit.h"
+#include "DeviceModels.h"
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace m62v
 {
 namespace
 {
 constexpr double supply = 9.0;
-constexpr double thermal = 0.025852;
+using namespace semiconductor;
 constexpr double ratio = 10.0;
 constexpr double pot = 50000.0;
 constexpr double highWindingOhms = 850.0;
@@ -36,6 +38,7 @@ void Circuit::setInputLevel(double dial)
 {
     if (dial == currentDial) return;
     currentDial = dial;
+    linearDirty = true;
     const double fraction = potFraction(dial);
     potTop = 1.0 / std::max(1.0, pot * (1.0 - fraction));
     potBottom = 1.0 / std::max(1.0, pot * fraction);
@@ -43,7 +46,10 @@ void Circuit::setInputLevel(double dial)
 
 void Circuit::setDistance(int position)
 {
-    port.distance = std::clamp(position, 0, 2);
+    const int next = std::clamp(position, 0, 2);
+    if (port.distance == next) return;
+    port.distance = next;
+    linearDirty = true;
 }
 
 void Circuit::conductance(Matrix& m, Node a, Node b, double g)
@@ -86,13 +92,23 @@ void Circuit::current(Node a, Node b, double value)
 void Circuit::jacobian(Node a, Node b, Node w, double derivative)
 {
     if (w == ground) return;
-    if (a != ground) matrix[a][w] += derivative;
-    if (b != ground) matrix[b][w] -= derivative;
+    if (patternReady)
+    {
+        if (a != ground) coefficients[offsets[a][w]] += derivative;
+        if (b != ground) coefficients[offsets[b][w]] -= derivative;
+    }
+    else
+    {
+        if (a != ground) matrix[a][w] += derivative;
+        if (b != ground) matrix[b][w] -= derivative;
+    }
 }
 
 void Circuit::prepare(double sampleRate, Port configuration)
 {
     port = configuration;
+    patternReady = false;
+    linearDirty = true;
     dt = 1.0 / sampleRate;
     linear = {};
     bias = {};
@@ -185,8 +201,15 @@ void Circuit::prepare(double sampleRate, Port configuration)
     const double outputLoad = port.output == 0 ? port.loadOhms * ratio * ratio : port.loadOhms;
     resistor(coilOut, ground, port.output == 2 ? 1e8 : outputLoad);
 
-    cap(gate, drain, 4.0e-12);
-    cap(gate, source, 4.627e-12);
+    // Internal series resistances come from the device cards.
+    for (const auto& q : devices)
+    {
+        const auto& m = q.pnp ? diodesMmbt4403 : onsemi2n5088;
+        resistor(q.c, q.cj, m.rc);
+        resistor(q.b, q.bj, m.rb);
+        if (q.e != q.ej) resistor(q.e, q.ej, m.re);
+    }
+    deviceCharge = {};
     for (int i = 0; i < size; ++i) linear[i][i] += 1e-12;
     for (std::size_t i = 0; i < indCount; ++i)
         inductorResistance[i] = inductors[i].pastI;
@@ -199,6 +222,9 @@ void Circuit::prepare(double sampleRate, Port configuration)
         solve(0.0, true);
         bias = dcBias;
     }
+    bipolars(true);
+    fet(true);
+    for (auto& charge : deviceCharge) charge.history = charge.trial;
     for (std::size_t i = 0; i < capCount; ++i)
         capacitors[i].pastV = voltage(capacitors[i].a) - voltage(capacitors[i].b);
     for (std::size_t i = 0; i < indCount; ++i)
@@ -229,12 +255,22 @@ void Circuit::updateCompanion()
 
 void Circuit::network(bool dc)
 {
-    matrix = dc ? linear : companion;
     rhs = bias;
-    conductance(matrix, input, wiper, potTop);
-    conductance(matrix, wiper, ground, potBottom);
-    conductance(matrix, attenuator, distanceNode, port.distance == 2 ? 1.0 : 1.0 / 12000.0);
-    if (port.distance == 0) conductance(matrix, distanceNode, ground, 1.0 / 5600.0);
+    if (dc || linearDirty || !patternReady)
+    {
+        matrix = dc ? linear : companion;
+        conductance(matrix, input, wiper, potTop);
+        conductance(matrix, wiper, ground, potBottom);
+        conductance(matrix, attenuator, distanceNode, port.distance == 2 ? 1.0 : 1.0 / 12000.0);
+        if (port.distance == 0) conductance(matrix, distanceNode, ground, 1.0 / 5600.0);
+        if (dc)
+            for (std::size_t i = 0; i < indCount; ++i)
+                conductance(matrix, inductors[i].a, inductors[i].b,
+                            1.0 / std::max(inductorResistance[i], 0.01));
+        for (std::size_t i = 0; i < entries.size(); ++i)
+            linearCoefficients[i] = matrix[entries[i][0]][entries[i][1]];
+        linearDirty = dc || !patternReady;
+    }
     if (!dc)
     {
         for (std::size_t i = 0; i < capCount; ++i)
@@ -248,9 +284,7 @@ void Circuit::network(bool dc)
     {
         const auto& ind = inductors[i];
         const double r = inductorResistance[i];
-        if (dc)
-            conductance(matrix, ind.a, ind.b, 1.0 / std::max(r, 0.01));
-        else
+        if (!dc)
         {
             const double xL = 2.0 * ind.value / dt;
             current(ind.a, ind.b, (ind.pastV + (xL - r) * ind.pastI) / (r + xL));
@@ -258,90 +292,159 @@ void Circuit::network(bool dc)
     }
 }
 
-void Circuit::bipolars()
+void Circuit::stampDevice(Node a, Node b, Node base, Node emitter, Node collector,
+                          double polarity, double intercept, double gbe, double gbc)
 {
-    constexpr std::array<Bipolar, 8> devices{{
-        {collector12, base1, emitter1, false}, {collector12, emitter1, emitter2, false},
-        {collector3, base3, emitter3, false}, {collector4, base4, emitter4, false},
-        {collector5, base5, emitter5, false}, {control, base6, emitter6, true},
-        {control, base7, emitter7, true}, {collector8, base8, emitter8, false}
-    }};
-    for (const auto& q : devices)
+    current(a, b, polarity * intercept);
+    jacobian(a, b, base, gbe + gbc);
+    jacobian(a, b, emitter, -gbe);
+    jacobian(a, b, collector, -gbc);
+}
+
+Circuit::Flow Circuit::chargeFlow(ChargeState& state, Node base, Node e, Node c,
+                                  double polarity, double charge, double dbe, double dbc)
+{
+    const double scale = 2.0 / dt;
+    const double vbe = polarity * (x[base] - x[e]);
+    const double vbc = polarity * (x[base] - x[c]);
+    const double intercept = scale * (charge - state.history - dbe*vbe - dbc*vbc);
+    state.trial = charge;
+    state.base = base;
+    state.emitter = e;
+    state.collector = c;
+    state.dbe = polarity * dbe;
+    state.dbc = polarity * dbc;
+    return {intercept,scale*dbe,scale*dbc};
+}
+
+void Circuit::bipolars(bool transient)
+{
+    for (std::size_t i = 0; i < devices.size(); ++i)
     {
+        const auto& q = devices[i];
+        const auto& m = q.pnp ? diodesMmbt4403 : onsemi2n5088;
         const double polarity = q.pnp ? -1.0 : 1.0;
-        const double is = q.pnp ? 1.41e-15 : 5.911e-15;
-        const double bf = q.pnp ? 180.7 : 1122.0;
-        const double br = q.pnp ? 4.98 : 1.271;
-        const double vaf = q.pnp ? 18.7 : 62.37;
-        const double ikf = q.pnp ? 0.080 : 0.01492;
-        const double ise = q.pnp ? 0.0 : 5.911e-15;
-        const double ne = q.pnp ? 1.5 : 1.394;
-        const double vbe = polarity * (x[q.b] - x[q.e]);
-        const double vbc = polarity * (x[q.b] - x[q.c]);
+        const double vbe = polarity * (x[q.bj] - x[q.ej]);
+        const double vbc = polarity * (x[q.bj] - x[q.cj]);
         const double ef = junctionExp(vbe / thermal);
         const double er = junctionExp(vbc / thermal);
-        const double leak = ise == 0.0 ? 0.0 : ise * junctionExp(vbe / (thermal * ne));
-        const double iF = is * (ef - 1.0), iR = is * (er - 1.0);
-        const double gF = is * ef / thermal, gR = is * er / thermal;
-        const double root = std::sqrt(1.0 + 4.0 * std::max(iF, 0.0) / ikf);
-        const double highInjection = 2.0 / (1.0 + root);
-        const double early = std::max(0.1, 1.0 - vbc / vaf);
-        const double transport = (iF - iR) * early * highInjection;
-        const double dHigh = -highInjection * highInjection * gF / (ikf * root);
-        const double gTbe = early * (gF * highInjection + (iF - iR) * dHigh);
-        const double gTbc = -gR * early * highInjection - (iF - iR) * highInjection / vaf;
-        auto stamp = [&](Node a, Node b, double i, double gbe, double gbc)
+        const double recombination = m.ise * junctionExp(vbe / (thermal * m.ne));
+        const double iF = m.is * (ef - 1.0), iR = m.is * (er - 1.0);
+        const double gF = m.is * ef / thermal, gR = m.is * er / thermal;
+        const double early = std::max(0.1, 1.0 - vbc*m.invVaf - vbe*m.invVar);
+        const double root = std::sqrt(std::max(1e-12, 1.0 + 4.0 * (iF*m.invIkf + iR*m.invIkr)));
+        const double injection = 2.0 / (1.0 + root);
+        const double inverseCharge = early * injection;
+        const double dInvBe = -m.invVar*injection - early*injection*injection*gF*m.invIkf/root;
+        const double dInvBc = -m.invVaf*injection - early*injection*injection*gR*m.invIkr/root;
+        auto branch = [&](double current, double gbe, double gbc)
         {
-            current(a, b, polarity * (i - gbe * vbe - gbc * vbc));
-            jacobian(a, b, q.b, gbe + gbc);
-            jacobian(a, b, q.e, -gbe);
-            jacobian(a, b, q.c, -gbc);
+            return Flow{current - gbe*vbe - gbc*vbc,gbe,gbc};
         };
-        stamp(q.c, q.e, transport, gTbe, gTbc);
-        stamp(q.b, q.e, iF / bf + leak - ise, gF / bf + leak / (thermal * ne), 0.0);
-        stamp(q.b, q.c, iR / br, 0.0, gR / br);
+        const auto ce = branch((iF-iR)*inverseCharge,
+            gF*inverseCharge+(iF-iR)*dInvBe,-gR*inverseCharge+(iF-iR)*dInvBc);
+        auto be = branch(iF/m.bf+recombination-m.ise+1e-12*vbe,
+                         gF/m.bf+recombination/(thermal*m.ne)+1e-12,0.0);
+        auto bc = branch(iR/m.br+1e-12*vbc,0.0,gR/m.br+1e-12);
+        if (transient)
+        {
+            const auto beJunction = m.be.evaluate(vbe);
+            const auto bcJunction = m.bc.evaluate(vbc);
+            const double fraction = m.xtf != 0.0 && vbe > 0.0 ? iF/(iF+m.itf) : 0.0;
+            const double biasFactor = fraction != 0.0 ? m.xtf*junctionExp(vbc*m.invVtf)*fraction*fraction : 0.0;
+            const double stored = m.tf*iF*(1.0+biasFactor);
+            const double scale = vbe > 0.0 ? inverseCharge : 1.0;
+            const double qbe = beJunction.charge + stored*scale;
+            const double dBe = beJunction.cap + m.tf*gF*(1.0+biasFactor*(3.0-2.0*fraction))*scale
+                + (vbe > 0.0 ? stored*dInvBe : 0.0);
+            const double dBc = vbe > 0.0 ? stored*dInvBc + m.tf*iF*biasFactor*m.invVtf*scale : 0.0;
+            const auto forward = chargeFlow(deviceCharge[2*i],q.bj,q.ej,q.cj,polarity,qbe,dBe,dBc);
+            const auto reverse = chargeFlow(deviceCharge[2*i+1],q.bj,q.ej,q.cj,polarity,
+                                    bcJunction.charge+m.tr*iR,0.0,bcJunction.cap+m.tr*gR);
+            be = {be.intercept+forward.intercept,be.gbe+forward.gbe,be.gbc+forward.gbc};
+            bc = {bc.intercept+reverse.intercept,bc.gbe+reverse.gbe,bc.gbc+reverse.gbc};
+        }
+        if (patternReady)
+        {
+            const std::array<Flow,3> flows{{
+                {be.intercept+bc.intercept,be.gbe+bc.gbe,be.gbc+bc.gbc},
+                {ce.intercept-bc.intercept,ce.gbe-bc.gbe,ce.gbc-bc.gbc},
+                {-be.intercept-ce.intercept,-be.gbe-ce.gbe,-be.gbc-ce.gbc}
+            }};
+            const std::array<Node,3> nodes{q.bj,q.cj,q.ej};
+            for (std::size_t row = 0; row < 3; ++row)
+            {
+                const auto& f = flows[row];
+                const auto& index = bipolarOffsets[i][row];
+                rhs[nodes[row]] -= polarity * f.intercept;
+                coefficients[index[0]] += f.gbe+f.gbc;
+                coefficients[index[1]] -= f.gbc;
+                coefficients[index[2]] -= f.gbe;
+            }
+        }
+        else
+        {
+            stampDevice(q.cj,q.ej,q.bj,q.ej,q.cj,polarity,ce.intercept,ce.gbe,ce.gbc);
+            stampDevice(q.bj,q.ej,q.bj,q.ej,q.cj,polarity,be.intercept,be.gbe,be.gbc);
+            stampDevice(q.bj,q.cj,q.bj,q.ej,q.cj,polarity,bc.intercept,bc.gbe,bc.gbc);
+        }
     }
 }
 
-void Circuit::fet()
+void Circuit::fet(bool transient)
 {
-    constexpr double threshold = -2.882;
-    constexpr double beta = 0.0004889;
-    constexpr double lambda = 0.003167;
+    const auto& m = interfet2n5485h;
     const bool forwards = x[drain] >= x[source];
     const Node d = forwards ? drain : source;
     const Node s = forwards ? source : drain;
     const double vds = x[d] - x[s], vgs = x[gate] - x[s];
-    const double over = std::max(0.0, vgs - threshold);
+    const double over = std::max(0.0, vgs - m.vto);
     const double v = std::min(over, vds);
-    const double channel = beta * v * (2.0 * over - v);
-    const double vmod = 1.0 + lambda * vds;
+    const double channel = m.beta * v * (2.0 * over - v);
+    const double vmod = 1.0 + m.lambda * vds;
     const double id = channel * vmod;
-    const double gd = 2.0 * beta * (over - v) * vmod + channel * lambda;
-    const double gg = 2.0 * beta * v * vmod;
-    conductance(matrix, d, s, gd);
+    const double gd = 2.0 * m.beta * (over - v) * vmod + channel * m.lambda;
+    const double gg = 2.0 * m.beta * v * vmod;
+    jacobian(d, s, d, gd);
+    jacobian(d, s, s, -gd);
     jacobian(d, s, gate, gg);
     jacobian(d, s, s, -gg);
     current(d, s, id - gd * vds - gg * vgs);
+    std::size_t chargeIndex = 2 * devices.size();
     for (const auto lead : {drain, source})
     {
         const double vj = x[gate] - x[lead];
         const double exp = junctionExp(vj / thermal);
-        const double g = 181.3e-15 * exp / thermal;
-        conductance(matrix, gate, lead, g);
-        current(gate, lead, 181.3e-15 * (exp - 1.0) - g * vj);
+        const double g = m.is * exp / thermal;
+        jacobian(gate, lead, gate, g + 1e-12);
+        jacobian(gate, lead, lead, -g - 1e-12);
+        current(gate, lead, m.is * (exp - 1.0) - g * vj);
+        if (transient)
+        {
+            const auto q = m.gate.evaluate(vj);
+            const auto flow = chargeFlow(deviceCharge[chargeIndex++],gate,lead,lead,1.0,
+                                         q.charge,q.cap,0.0);
+            stampDevice(gate,lead,gate,lead,lead,1.0,flow.intercept,flow.gbe,flow.gbc);
+        }
     }
 }
 
 void Circuit::analyzePattern()
 {
     network(false);
-    bipolars();
-    fet();
+    bipolars(true);
+    fet(true);
     auto mark = [this](Node a, Node b)
     {
         matrix[a][b] = matrix[b][a] = 1.0;
     };
+    // Reserve all junction entries even when a device is cut off at idle.
+    for (const auto& q : devices)
+    {
+        mark(q.cj,q.bj);
+        mark(q.cj,q.ej);
+        mark(q.bj,q.ej);
+    }
     mark(drain, gate);
     mark(source, gate);
     mark(drain, source);
@@ -358,35 +461,70 @@ void Circuit::analyzePattern()
             for (int k = 0; k < nRight[i]; ++k)
                 matrix[below[i][j]][right[i][k]] = 1.0;
     }
+    entries.clear();
+    for (int row = 0; row < size; ++row)
+    {
+        offsets[row].fill(-1);
+        for (int col = 0; col < size; ++col)
+        {
+            if (row != col && matrix[row][col] == 0.0) continue;
+            offsets[row][col] = static_cast<int>(entries.size());
+            entries.push_back({row,col});
+        }
+    }
+    for (int pivot = 0; pivot < size; ++pivot)
+    {
+        diagonal[pivot] = offsets[pivot][pivot];
+        auto& rows = elimination[pivot];
+        rows.clear();
+        for (int j = 0; j < nBelow[pivot]; ++j)
+        {
+            const int row = below[pivot][j];
+            LowerRow lower{row,offsets[row][pivot],{}};
+            for (int k = 0; k < nRight[pivot]; ++k)
+            {
+                const int col = right[pivot][k];
+                lower.updates.push_back({offsets[row][col],offsets[pivot][col]});
+            }
+            rows.push_back(std::move(lower));
+        }
+        for (int k = 0; k < nRight[pivot]; ++k)
+            rightOffsets[pivot][k] = offsets[pivot][right[pivot][k]];
+    }
+    for (std::size_t i = 0; i < devices.size(); ++i)
+    {
+        const auto& q = devices[i];
+        const std::array<Node,3> nodes{q.bj,q.cj,q.ej};
+        for (std::size_t row = 0; row < 3; ++row)
+            for (std::size_t col = 0; col < 3; ++col)
+                bipolarOffsets[i][row][col] = offsets[nodes[row]][nodes[col]];
+    }
+    patternReady = true;
+    linearDirty = true;
 }
 
 bool Circuit::solve(double inputVolts, bool dc)
 {
     const auto previous = x;
     network(dc);
-    const auto linearStep = matrix;
     rhs[coilIn] += inputVolts * inputConductance;
     const auto history = rhs;
     const int limit = dc ? 60 : 18;
     for (int it = 0; it < limit; ++it)
     {
-        matrix = linearStep;
+        std::copy_n(linearCoefficients.begin(), entries.size(), coefficients.begin());
         rhs = history;
-        bipolars();
-        fet();
+        bipolars(!dc);
+        fet(!dc);
         for (int i = 0; i < size; ++i)
         {
-            const double inverse = 1.0 / matrix[i][i];
-            for (int j = 0; j < nBelow[i]; ++j)
+            const double inverse = 1.0 / coefficients[diagonal[i]];
+            for (const auto& row : elimination[i])
             {
-                const int row = below[i][j];
-                const double factor = matrix[row][i] * inverse;
-                for (int k = 0; k < nRight[i]; ++k)
-                {
-                    const int col = right[i][k];
-                    matrix[row][col] -= factor * matrix[i][col];
-                }
-                rhs[row] -= factor * rhs[i];
+                const double factor = coefficients[row.entry] * inverse;
+                for (const auto& update : row.updates)
+                    coefficients[update.target] -= factor * coefficients[update.pivotEntry];
+                rhs[row.row] -= factor * rhs[i];
             }
         }
         double maxStep = 0.0;
@@ -396,9 +534,9 @@ bool Circuit::solve(double inputVolts, bool dc)
             for (int k = 0; k < nRight[i]; ++k)
             {
                 const int col = right[i][k];
-                value -= matrix[i][col] * rhs[col];
+                value -= coefficients[rightOffsets[i][k]] * rhs[col];
             }
-            rhs[i] = value / matrix[i][i];
+            rhs[i] = value / coefficients[diagonal[i]];
             if (!std::isfinite(rhs[i]))
             {
                 x = previous;
@@ -408,6 +546,14 @@ bool Circuit::solve(double inputVolts, bool dc)
         }
         if (maxStep < 2e-6)
         {
+            if (!dc)
+                for (auto& charge : deviceCharge)
+                {
+                    const double base = rhs[charge.base] - x[charge.base];
+                    const double e = rhs[charge.emitter] - x[charge.emitter];
+                    const double c = rhs[charge.collector] - x[charge.collector];
+                    charge.trial += charge.dbe*(base-e) + charge.dbc*(base-c);
+                }
             x = rhs;
             return true;
         }
@@ -423,14 +569,11 @@ bool Circuit::solve(double inputVolts, bool dc)
                 const double allowed = std::max(0.075, 0.50 - old);
                 if (rise > allowed) damping = std::min(damping, allowed / rise);
             };
-            limitJunction(base1, emitter1); limitJunction(base1, collector12);
-            limitJunction(emitter1, emitter2); limitJunction(emitter1, collector12);
-            limitJunction(base3, emitter3); limitJunction(base3, collector3);
-            limitJunction(base4, emitter4); limitJunction(base4, collector4);
-            limitJunction(base5, emitter5); limitJunction(base5, collector5);
-            limitJunction(emitter6, base6); limitJunction(control, base6);
-            limitJunction(emitter7, base7); limitJunction(control, base7);
-            limitJunction(base8, emitter8); limitJunction(base8, collector8);
+            for (const auto& q : devices)
+            {
+                limitJunction(q.pnp ? q.ej : q.bj, q.pnp ? q.bj : q.ej);
+                limitJunction(q.pnp ? q.cj : q.bj, q.pnp ? q.bj : q.cj);
+            }
             limitJunction(gate, drain); limitJunction(gate, source);
         }
         for (int i = 0; i < size; ++i)
@@ -442,6 +585,8 @@ bool Circuit::solve(double inputVolts, bool dc)
 
 void Circuit::updateHistory()
 {
+    for (auto& charge : deviceCharge)
+        charge.history = 2.0 * charge.trial - charge.history;
     for (std::size_t i = 0; i < capCount; ++i)
     {
         auto& b = capacitors[i];

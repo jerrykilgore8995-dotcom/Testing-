@@ -27,6 +27,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & build-m62v/Release/M62VMeasure.exe --timing | Out-File -Encoding utf8 build-m62v/timing.csv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & build-m62v/Release/M62VMeasure.exe --factory-timing | Out-File -Encoding utf8 build-m62v/factory-timing.csv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & build-m62v/Release/M62VMeasure.exe --line-response | Out-File -Encoding utf8 build-m62v/line-response.csv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package VST3
@@ -39,6 +41,7 @@ jobs:
           Copy-Item plugin/m62v/README.md package/Readme.md
           Copy-Item build-m62v/bench.csv package/Circuit-Measurements.csv
           Copy-Item build-m62v/timing.csv package/Detector-Timing.csv
+          Copy-Item build-m62v/factory-timing.csv package/Factory-Step-Timing.csv
           Copy-Item build-m62v/line-response.csv package/DAW-Frequency-Response.csv
           Copy-Item research/m62v/README.md package/Circuit-Reference.md
           Copy-Item build-m62v/_deps/juce-src/LICENSE.md package/JUCE-LICENSE.md

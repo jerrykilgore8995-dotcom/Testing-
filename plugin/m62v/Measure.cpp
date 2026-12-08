@@ -150,9 +150,10 @@ int main(int argc, char** argv)
             << " ms, failed samples " << failures << ", checksum " << checksum << '\n';
         return failures == 0 && p99 < 11.6 && std::isfinite(checksum) ? 0 : 1;
     }
-    if (argc > 1 && std::string(argv[1]) == "--timing")
+    const bool factoryTiming = argc > 1 && std::string(argv[1]) == "--factory-timing";
+    if (factoryTiming || (argc > 1 && std::string(argv[1]) == "--timing"))
     {
-        std::cout << "distance_in,inferred_threshold_dbv,target_threshold_dbv,error_db,attack_first_within_ms,recovery_first_within_ms,attack_error_at_0_5_ms_db,recovery_error_at_700_ms_db,attack_held_within_ms,recovery_held_within_ms,failed_samples\n";
+        std::cout << "distance_in,inferred_threshold_dbv,target_threshold_dbv,error_db,step_start_dbv,attack_first_within_ms,recovery_first_within_ms,attack_error_at_0_5_ms_db,recovery_error_at_700_ms_db,attack_held_within_ms,recovery_held_within_ms,failed_samples\n";
         bool passed = true;
         for (int d=0; d<3; ++d)
         {
@@ -162,9 +163,10 @@ int main(int argc, char** argv)
             const double threshold = thresholdFor(c,d);
             c.prepare(fs,p);
             const double target = -44.0 - 6.0 * d;
-            const auto t = steps(c,threshold,threshold+20.0);
+            const double stepStart = factoryTiming ? target : threshold;
+            const auto t = steps(c,stepStart,stepStart+20.0);
             std::cout << 6+d*6 << ',' << threshold << ',' << target << ','
-                      << threshold - target << ',' << t.attack << ','
+                      << threshold - target << ',' << stepStart << ',' << t.attack << ','
                       << t.recovery << ',' << t.attackCheckpointError << ',' << t.recoveryCheckpointError << ','
                       << t.attackSettled << ',' << t.recoverySettled << ',' << c.failures() << '\n';
             passed &= std::isfinite(threshold) && std::isfinite(t.attack) && std::isfinite(t.recovery) && c.failures() == 0;

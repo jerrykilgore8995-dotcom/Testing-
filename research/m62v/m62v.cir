@@ -18,7 +18,7 @@ RpotTop input wipe {max(1,50k*(1-POT))}
 RpotBot wipe 0 {max(1,50k*POT)}
 Rinput wipe coupling 33k
 Cinput coupling drain .1u
-J9 drain gate source Q5458
+J9 drain gate source IF_2N5485H
 Rgate gate ctl 1meg
 Rds drain source 330k
 Cds source 0 10u
@@ -64,8 +64,8 @@ Rb6 a b6 47k
 Rb7 a b7 47k
 Re6 a e6 39
 Re7 a e7 39
-Q6 ctl b6 e6 Q3906
-Q7 ctl b7 e7 Q3906
+Q6 ctl b6 e6 DI_MMBT4403
+Q7 ctl b7 e7 DI_MMBT4403
 Cctl ctl 0 2u
 Rctl ctl 0 1meg
 C48 c4 b8 2u
@@ -91,10 +91,14 @@ Cdecouple rb 0 100u
 + IKF=14.92m XTB=1.5 BR=1.271 NC=2 ISC=0 IKR=0 RC=1.61 CJC=4.017p
 + MJC=.3174 VJC=.75 FC=.5 CJE=4.973p MJE=.4146 VJE=.75 TR=4.673n
 + TF=821.7p ITF=.35 VTF=4 XTF=7 RB=10)
-.model Q3906 PNP(IS=1.41f BF=180.7 BR=4.98 VAF=18.7 IKF=80m
-+ CJE=8p CJC=4p RB=10 RC=1)
-.model Q5458 NJF(VTO=-2.882 BETA=488.9u LAMBDA=3.167m RD=1 RS=1
-+ CGS=4.627p CGD=4p PB=.5 IS=181.3f FC=.5)
+* Diodes Incorporated MMBT4403 SPICE card from the manufacturer product page
+.model DI_MMBT4403 PNP(IS=26.9f NF=1.00 BF=274 VAF=114
++ IKF=0.304 ISE=23.2p NE=2.00 BR=4.00 NR=1.00
++ VAR=20.0 IKR=0.750 RE=0.263 RB=1.05 RC=0.105
++ XTB=1.5 CJE=36.2p VJE=1.10 MJE=0.500 CJC=24.6p VJC=0.300
++ MJC=0.300 TF=500p TR=82.4n EG=1.12)
+* InterFET CTC-023 2N5485-H card, with simulator-independent identifier
+.model IF_2N5485H NJF(VTO=-3.77 BETA=536u LAMBDA=30.5m CGD=2.30p CGS=2.30p PB=12.5 IS=14.9f)
 .temp 27
 .options reltol=1e-5 abstol=1e-11
 .op
