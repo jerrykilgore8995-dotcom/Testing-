@@ -80,11 +80,11 @@ public:
         // Prepare every rear-panel path outside the audio callback. Only the
         // selected path is evaluated as each channel's audio comes through.
         constexpr std::array<double,4> loads{10000.0, 20000.0, 33000.0, 47000.0};
-        for (int in = 0; in < 2; ++in)
-            for (int out = 0; out < 3; ++out)
-                for (int term = 0; term < 4; ++term)
+        for (std::size_t in = 0; in < paths.size(); ++in)
+            for (std::size_t out = 0; out < paths[in].size(); ++out)
+                for (std::size_t term = 0; term < loads.size(); ++term)
                     for (auto& channel : paths[in][out][term])
-                        channel.prepare(rate, {in == 0 ? 150.0 : 75.0, loads[term], 1, in == 0, out});
+                        channel.prepare(rate, {in == 0 ? 150.0 : 75.0, loads[term], 1, in == 0, int(out)});
         activeInput = int(input->load());
         activeOutput = int(output->load());
         activeLoad = int(load->load());
@@ -103,6 +103,7 @@ public:
 
     void releaseResources() override {}
     using AudioProcessor::processBlock;
+    using AudioProcessor::processBlockBypassed;
 
     void processBlock(AudioBuffer<float>& buffer, MidiBuffer&) override
     {
@@ -165,8 +166,9 @@ private:
             drive.setCurrentAndTargetValue(driveVolts(activeInput));
             makeup.setCurrentAndTargetValue(returnGain(activeOutput));
         }
-        auto& path = paths[activeInput][activeOutput][activeLoad];
-        for (auto& c : path) c.setDistance(int(distance->load()));
+        auto& path = paths[std::size_t(activeInput)][std::size_t(activeOutput)][std::size_t(activeLoad)];
+        const int position = int(distance->load());
+        for (auto& c : path) c.setDistance(position);
         wet.setTargetValue(isBypassed ? 0.0 : 1.0);
         drive.setTargetValue(driveVolts(activeInput));
         makeup.setTargetValue(returnGain(activeOutput));
@@ -268,7 +270,7 @@ public:
         if (vertical)
             tab = {plate.getX()+2.0f, plate.getY()+1.0f+float(index)*14.0f, plate.getWidth()-4.0f, 15.0f};
         else
-            tab = {plate.getX()+2.0f+float(2-index)*14.0f, plate.getY()+1.0f, 18.0f, plate.getHeight()-2.0f};
+            tab = {plate.getX()+2.0f+float(index)*14.0f, plate.getY()+1.0f, 18.0f, plate.getHeight()-2.0f};
         g.setGradientFill(ColourGradient(Colour(0xff5c5a56),tab.getTopLeft(),
                                           Colour(0xff151515),tab.getBottomRight(),false));
         g.fillRoundedRectangle(tab, 1.5f);
@@ -355,7 +357,7 @@ public:
             g.drawText(text,x,y,w,h,Justification::centred);
         };
         label("AUDIO LEVEL CONTROLLER",428,17,198,19,10.5f);
-        label("INPUT LEVEL",55,116,90,15,9.0f);
+        label("INPUT LEVEL",49,116,90,15,9.0f);
         label("DISTANCE SELECTOR",297,110,143,16,9.0f);
         label("LEVEL LOC",630,48,65,12,8.5f);
         label("BYPASS",635,76,57,12,8.5f);
@@ -364,19 +366,27 @@ public:
 
         g.setColour(Colour(0xff292925));
         Path pointer;
-        pointer.startNewSubPath(98.0f,27.0f);
-        pointer.lineTo(104.0f,27.0f);
-        pointer.lineTo(101.0f,32.0f);
+        pointer.startNewSubPath(91.0f,27.0f);
+        pointer.lineTo(97.0f,27.0f);
+        pointer.lineTo(94.0f,32.0f);
         pointer.closeSubPath();
         g.fillPath(pointer);
         g.drawLine(337,68,329,83,0.8f);
         g.drawLine(400,68,408,83,0.8f);
         g.drawLine(369,70,369,84,0.8f);
+        for (const auto at : {Point<float>{331,64}, Point<float>{407,64},
+                              Point<float>{704,41}, Point<float>{704,90}})
+        {
+            g.setColour(Colour(0xff81817c));
+            g.fillEllipse(Rectangle<float>(4.2f,4.2f).withCentre(at));
+            g.setColour(Colour(0xff43433f));
+            g.drawLine(at.x-1.1f,at.y-0.6f,at.x+1.1f,at.y+0.6f,0.65f);
+        }
     }
 
     void resized() override
     {
-        level.setBounds(50,30,102,86);
+        level.setBounds(43,30,102,86);
         distance.setBounds(339,53,60,22);
         master.setBounds(690,47,29,38);
         setup.setBounds(426,15,202,23);

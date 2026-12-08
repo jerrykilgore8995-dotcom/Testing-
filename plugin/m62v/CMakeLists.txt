@@ -1,10 +1,13 @@
 cmake_minimum_required(VERSION 3.24)
-project(M62V VERSION 0.1.0 LANGUAGES C CXX)
+project(M62V VERSION 0.1.1 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_library(M62VCircuit STATIC Circuit.cpp)
 set_target_properties(M62VCircuit PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(M62VCircuit PRIVATE -fno-math-errno)
+endif()
 
 add_executable(M62VMeasure Measure.cpp)
 target_link_libraries(M62VMeasure PRIVATE M62VCircuit)

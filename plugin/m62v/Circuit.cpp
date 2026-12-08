@@ -10,6 +10,9 @@ constexpr double supply = 9.0;
 constexpr double thermal = 0.025852;
 constexpr double ratio = 10.0;
 constexpr double pot = 50000.0;
+constexpr double highWindingOhms = 850.0;
+constexpr double referredLowWindingOhms = 300.0;
+constexpr double coreLossOhms = 93000.0;
 
 double junctionExp(double x)
 {
@@ -100,10 +103,10 @@ void Circuit::prepare(double sampleRate, Port configuration)
     // The documented low/high voltage ratio is 1:10.
     if (port.lowInput)
     {
-        inputConductance = 1.0 / (port.sourceOhms * ratio * ratio + 900.0);
-        resistor(coilIn, ground, 180000.0);
+        inputConductance = 1.0 / (port.sourceOhms * ratio * ratio + referredLowWindingOhms);
+        resistor(coilIn, ground, coreLossOhms);
         inductor(coilIn, ground, 240.0, 0.0);
-        inductor(coilIn, input, 0.012, 1900.0);
+        inductor(coilIn, input, 0.012, highWindingOhms);
         cap(input, ground, 35e-12);
     }
     else
@@ -147,8 +150,14 @@ void Circuit::prepare(double sampleRate, Port configuration)
     resistor(emitter5, ground, 10000.0);
     cap(collector5, base6, 2e-6);
     cap(emitter5, base7, 2e-6);
-    resistor(control, ground, 1e6);
-    cap(control, ground, 2e-6);
+    // Detector calibration for the substituted PNPs and Q9 model.
+    // Precharge to just below Q9 conduction; the full-wave circuit still
+    // charges the capacitor and the resistor still sets its decay.
+    constexpr double detectorBias = 3.07;
+    constexpr double detectorLeakage = 2.7e6;
+    resistor(control, ground, detectorLeakage);
+    bias[control] += detectorBias / detectorLeakage;
+    cap(control, ground, 0.10e-6);
 
     auto supplyResistor = [this](Node node, double ohms)
     {
@@ -173,9 +182,9 @@ void Circuit::prepare(double sampleRate, Port configuration)
     cap(collector8, aux, 5e-6);
     resistor(aux, ground, port.output == 2 ? port.loadOhms : 1e8);
 
-    resistor(output, ground, 180000.0);
-    inductor(output, ground, 240.0, 1900.0);
-    inductor(output, coilOut, 0.012, port.output == 0 ? 2800.0 : 1.0);
+    resistor(output, ground, coreLossOhms);
+    inductor(output, ground, 240.0, highWindingOhms);
+    inductor(output, coilOut, 0.012, port.output == 0 ? highWindingOhms + referredLowWindingOhms : 1.0);
     cap(output, ground, 35e-12);
     const double outputLoad = port.output == 0 ? port.loadOhms * ratio * ratio : port.loadOhms;
     resistor(coilOut, ground, port.output == 2 ? 1e8 : outputLoad);
