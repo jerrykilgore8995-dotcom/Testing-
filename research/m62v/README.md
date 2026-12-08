@@ -22,47 +22,43 @@ deck represents the measured port voltage through source impedance and
 emits the microphone or aux voltage as `v(measured)`. Set INLOW and
 OUTPATH for the three output and two input modes.
 
-## Calibration results
+## Figure 6 circuit values and measurements
 
-The baseline reference uses the Figure 6 detector's 2 µF, 1 MΩ and
-ground reference. With the replacement silicon models it took 10 ms to
-attack and 188 ms to recover in the 18-inch, 1 kHz, +20 dB step check.
-The fitted native circuit and fitted reference instead use an effective
-0.10 µF detector capacitor, a 2.7 MΩ bleed and a 3.07 V idle reference
-below Q9 conduction. The detector still charges through Q6 and Q7.
-The fit also multiplies the input source voltage by 0.674, preserving
-the modeled input loading, and uses 900 Ω for the effective 18-inch
-selector path. Those two changes anchor the modeled Figure 1A knee to
-the published input levels. Set CALIBRATED=0 in the SPICE deck for
-the schematic-value baseline.
+The detector uses the published 2 µF capacitor and 1 MΩ resistor to
+circuit common. The 18-inch selector path uses a closed contact
+modeled as 1 Ω. The source passes into the circuit at its modeled port
+voltage and impedance, with the published turns ratio for low-impedance
+operation. The fixed DAW level conversion is outside the circuit.
+The deck and plug-in use a fixed 9 V battery rail, so the schematic's
+250 µF bypass across that ideal rail has no effect. Chassis is treated
+as isolated from external ground currents, leaving no current through
+the schematic's 10 Ω chassis-to-common connection. The DAW master
+switch provides crossfaded dry bypass.
 
-| Distance | Shure threshold | Native threshold | Attack to within 2 dB | Recovery to within 2 dB |
-|---|---:|---:|---:|---:|
-| 6 inches | −44 dBV | −44.04 dBV | 1.5 ms | 714.5 ms |
-| 12 inches | −50 dBV | −50.00 dBV | 1.0 ms | 721 ms |
-| 18 inches | −56 dBV | −56.00 dBV | 1.0 ms | 721 ms |
+| Distance | Shure threshold | Native threshold |
+|---|---:|---:|
+| 6 inches | −44 dBV | −46.04 dBV |
+| 12 inches | −50 dBV | −52.00 dBV |
+| 18 inches | −56 dBV | −58.73 dBV |
 
-The native threshold is the intersection of the low-level linear gain
-and the regulated output estimate at 20 dB above the factory target.
-The step check uses 1 kHz, a +20 dB amplitude step at a positive-going
-zero crossing, a 75 Ω source, a 33 kΩ high-mic load and 0.5 ms RMS
-windows. Attack exceeds Shure's 0.5 ms figure. Recovery is within
-21 ms of Shure's 700 ms. The measurement removes the resampling delay.
+The reported native threshold is the intersection of the low-level
+linear gain and the regulated output estimate sampled 20 dB above the
+factory target. The dynamic measurement starts at the inferred threshold,
+steps up 20 dB for one second and then steps back. It uses a 1 kHz sine,
+a positive-going zero crossing, a 75 Ω source, a 33 kΩ high-mic load
+and delay-aligned half-cycle RMS windows. The CSV includes the gain
+error at Shure's 0.5 ms and 700 ms checkpoints, the first window within
+2 dB, and an additional 4 ms or 20 ms hold check. The stock-value model
+misses the attack checkpoint and falls inside the recovery band earlier
+than Shure's nominal recovery time. The figures describe this model
+and its fixture. The transistor models and transformer equivalent
+are approximations, and the test has not been verified on a physical
+M62V.
 
-At 1 kHz the calibrated SPICE fixture gives approximately 300 Ω at
-the low input, 42.7 kΩ at the high input, 45 Ω at the low mic output,
-3.3 kΩ at the high mic output and 9.1 kΩ at the aux output. These
-correspond to Shure's nominal 300 Ω, 50 kΩ, <50 Ω, 3.3 kΩ and 10 kΩ.
-The tests use a below-threshold point with the input pot at 10. In the
-native high-input, high-mic test the response stays within ±1 dB of 1 kHz
-from 40 Hz to 20 kHz. THD remains under 2% at the sampled 1 kHz points.
-The solver runs at 2×, with linear-phase filters whose combined delay
-is 50 host samples. The reported phase measures the circuit plus
-resampling after subtracting that delay. Shure specifies a 40 Hz to
-20 kHz amplitude tolerance of ±2 dB. The comparison script also measures
-phase relative to the fitted SPICE deck.
-The transformer
-estimates do not establish core saturation or exact physical-unit THD.
+The solver runs at 2× with 50 host samples of combined resampling delay.
+Reported phase subtracts that delay. Shure specifies a 40 Hz to 20 kHz
+amplitude tolerance of ±2 dB. The comparison script can also check the
+native results against the SPICE deck.
 
 Run `M62VMeasure` for the static CSV, `M62VMeasure --timing`
 for the step check, `M62VMeasure --line-response` for the loaded

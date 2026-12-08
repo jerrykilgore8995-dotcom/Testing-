@@ -13,11 +13,6 @@ constexpr double pot = 50000.0;
 constexpr double highWindingOhms = 850.0;
 constexpr double referredLowWindingOhms = 300.0;
 constexpr double coreLossOhms = 93000.0;
-// Fit the published Figure 1A input sensitivity while keeping the
-// emitter and transformer loading of the reference circuit.
-constexpr double inputSensitivity = 0.674;
-constexpr double farSelectorOhms = 900.0;
-
 double junctionExp(double x)
 {
     constexpr double limit = 33.0;
@@ -157,14 +152,8 @@ void Circuit::prepare(double sampleRate, Port configuration)
     resistor(emitter5, ground, 10000.0);
     cap(collector5, base6, 2e-6);
     cap(emitter5, base7, 2e-6);
-    // Detector calibration for the substituted PNPs and Q9 model.
-    // Precharge to just below Q9 conduction; the full-wave circuit still
-    // charges the capacitor and the resistor still sets its decay.
-    constexpr double detectorBias = 3.07;
-    constexpr double detectorLeakage = 2.7e6;
-    resistor(control, ground, detectorLeakage);
-    bias[control] += detectorBias / detectorLeakage;
-    cap(control, ground, 0.10e-6);
+    resistor(control, ground, 1e6);
+    cap(control, ground, 2e-6);
 
     auto supplyResistor = [this](Node node, double ohms)
     {
@@ -244,7 +233,7 @@ void Circuit::network(bool dc)
     rhs = bias;
     conductance(matrix, input, wiper, potTop);
     conductance(matrix, wiper, ground, potBottom);
-    conductance(matrix, attenuator, distanceNode, port.distance == 2 ? 1.0 / farSelectorOhms : 1.0 / 12000.0);
+    conductance(matrix, attenuator, distanceNode, port.distance == 2 ? 1.0 : 1.0 / 12000.0);
     if (port.distance == 0) conductance(matrix, distanceNode, ground, 1.0 / 5600.0);
     if (!dc)
     {
@@ -376,7 +365,7 @@ bool Circuit::solve(double inputVolts, bool dc)
     const auto previous = x;
     network(dc);
     const auto linearStep = matrix;
-    rhs[coilIn] += inputVolts * inputConductance * inputSensitivity;
+    rhs[coilIn] += inputVolts * inputConductance;
     const auto history = rhs;
     const int limit = dc ? 60 : 18;
     for (int it = 0; it < limit; ++it)

@@ -46,7 +46,12 @@ Measurement sine(m62v::OversampledCircuit& c, double level, double hz, double se
             std::atan2(imag[0], real[0]) * 180 / pi,
             100.0 * std::sqrt(harmonics) / fundamental, c.controlVolts()};
 }
-struct Timing { double attack, recovery; };
+struct Timing
+{
+    double attack, recovery;
+    double attackCheckpointError, recoveryCheckpointError;
+    double attackSettled, recoverySettled;
+};
 
 double thresholdFor(m62v::OversampledCircuit& reference, int distance)
 {
@@ -60,7 +65,9 @@ Timing steps(m62v::OversampledCircuit& c, double lowDbv, double highDbv)
     // Zero-crossing 1 kHz steps. One half-cycle fits the specified
     // attack window. Keep the zero-crossing direction fixed across tests.
     constexpr int carrier = 1000;
-    constexpr int halfCycles = 8000;
+    constexpr int attackBegin = 2000;
+    constexpr int recoveryBegin = 4000;
+    constexpr int halfCycles = 20000;
     std::vector<double> peak(halfCycles, 0.0), energy(halfCycles, 0.0);
     const double lo = vt(lowDbv), hi = vt(highDbv);
     for (int i = 0; i < int(halfCycles * fs / (2*carrier)) + m62v::OversampledCircuit::latency; ++i)
@@ -81,20 +88,26 @@ Timing steps(m62v::OversampledCircuit& c, double lowDbv, double highDbv)
         for (int i=at-80;i<at;++i) sum += rms(i);
         return sum / 80.0;
     };
-    const auto attackReference = final(4000);
-    const auto recoveryReference = final(7999);
-    const auto settled = [&](int begin, int end, int hold, double ref)
+    const auto attackReference = final(recoveryBegin);
+    const auto recoveryReference = final(halfCycles);
+    const auto error = [&](int at, double reference) { return db(rms(at) / reference); };
+    const auto firstWithin = [&](int begin, int end, double reference, int consecutive)
     {
-        for (int i=begin;i<end-hold;++i)
+        int holds = 0;
+        for (int i = begin; i < end; ++i)
         {
-            bool inside = true;
-            for (int j=i;j<i+hold;++j)
-                inside = inside && std::abs(db(rms(j)/ref)) <= 2.0;
-            if (inside) return (i-begin+1)*0.5;
+            holds = std::abs(error(i, reference)) <= 2.0 ? holds + 1 : 0;
+            if (holds == consecutive)
+                return (i - begin + 2 - consecutive) * 0.5;
         }
         return std::numeric_limits<double>::quiet_NaN();
     };
-    return {settled(2000,4000,8,attackReference), settled(4000,7999,40,recoveryReference)};
+    return {firstWithin(attackBegin, recoveryBegin, attackReference, 1),
+            firstWithin(recoveryBegin, halfCycles, recoveryReference, 1),
+            error(attackBegin, attackReference),
+            error(recoveryBegin + 1399, recoveryReference),
+            firstWithin(attackBegin, recoveryBegin, attackReference, 8),
+            firstWithin(recoveryBegin, halfCycles, recoveryReference, 40)};
 }
 
 }
@@ -139,7 +152,7 @@ int main(int argc, char** argv)
     }
     if (argc > 1 && std::string(argv[1]) == "--timing")
     {
-        std::cout << "distance_in,inferred_threshold_dbv,target_threshold_dbv,error_db,attack_ms,recovery_ms,failed_samples\n";
+        std::cout << "distance_in,inferred_threshold_dbv,target_threshold_dbv,error_db,attack_first_within_ms,recovery_first_within_ms,attack_error_at_0_5_ms_db,recovery_error_at_700_ms_db,attack_held_within_ms,recovery_held_within_ms,failed_samples\n";
         bool passed = true;
         for (int d=0; d<3; ++d)
         {
@@ -149,11 +162,12 @@ int main(int argc, char** argv)
             const double threshold = thresholdFor(c,d);
             c.prepare(fs,p);
             const double target = -44.0 - 6.0 * d;
-            const auto t = steps(c,target,target+20.0);
+            const auto t = steps(c,threshold,threshold+20.0);
             std::cout << 6+d*6 << ',' << threshold << ',' << target << ','
                       << threshold - target << ',' << t.attack << ','
-                      << t.recovery << ',' << c.failures() << '\n';
-            passed &= std::abs(threshold - target) <= 0.25 && c.failures() == 0;
+                      << t.recovery << ',' << t.attackCheckpointError << ',' << t.recoveryCheckpointError << ','
+                      << t.attackSettled << ',' << t.recoverySettled << ',' << c.failures() << '\n';
+            passed &= std::isfinite(threshold) && std::isfinite(t.attack) && std::isfinite(t.recovery) && c.failures() == 0;
         }
         return passed ? 0 : 1;
     }

@@ -2,14 +2,12 @@
 * External levels are in volts. Low-side winding impedances are referred to
 * the high side. Change parameters to select port and load combinations.
 .param INLOW=0 OUTPATH=1 RSRC=75 RLOAD=33000 DIST=18 POT=1
-.param CALIBRATED=1
-.param SENSITIVITY={if(CALIBRATED==1,0.674,1)}
 .param AMP=0.000141421356 FREQ=1000
 .param N=10 RHIGH=850 RLOWREF=300 LM=240 LL=0.012 CW=35p RCORE=93k
 .func if(a,b,c) {a ? b : c}
-.param R6={if(DIST==6,5600,1e12)} RSEL={if(DIST==18,if(CALIBRATED==1,900,1),12000)}
+.param R6={if(DIST==6,5600,1e12)} RSEL={if(DIST==18,1,12000)}
 Vdry dry 0 SIN(0 {AMP} {FREQ}) AC 1
-Erefer drive 0 dry 0 {SENSITIVITY*if(INLOW==1,N,1)}
+Erefer drive 0 dry 0 {if(INLOW==1,N,1)}
 Rsource drive tin {if(INLOW==1,RSRC*N*N+RLOWREF,RSRC)}
 RtinCore tin 0 {if(INLOW==1,RCORE,1e12)}
 LtinMag tin 0 {if(INLOW==1,LM,1e12)}
@@ -68,9 +66,8 @@ Re6 a e6 39
 Re7 a e7 39
 Q6 ctl b6 e6 Q3906
 Q7 ctl b7 e7 Q3906
-VctlBias cbias 0 {if(CALIBRATED==1,3.07,0)}
-Cctl ctl 0 {if(CALIBRATED==1,0.10u,2u)}
-Rctl ctl cbias {if(CALIBRATED==1,2.7meg,1meg)}
+Cctl ctl 0 2u
+Rctl ctl 0 1meg
 C48 c4 b8 2u
 Q8 c8 b8 e8 Q5088
 Rcb8 c8 b8 680k
