@@ -40,13 +40,31 @@ inline Bjt pnp(double e,double p,double c){
  return {ic,ib,g,-g+f/(q*vaf),-f/(q*vaf),gb,-gb};
 }
 inline double ratioR(double r){return r<=4?100000-(r-2)*25000:50000*(100-r)/96;}
-inline double q12(double o,double n,double& slope,double rail){
+inline double q15Current(double o,double rail,double cathode){
+ constexpr double Is=5.911e-15,bf=1122.,ise=5.911e-15,ne=1.394,vaf=62.37,ikf=.01492;
+ const double ie=std::max(0.,(o-rail)/7800.);
+ if(ie<1e-12)return 0.;
+ const double emitter=(o+rail)*.5;
+ double f=ie/(1+(cathode-emitter-.65)/vaf+1/bf);
+ for(int j=0;j<2;++j){
+  double v=vt*std::log1p(f/Is),a=1+(cathode-emitter-v)/vaf;
+  double h=std::sqrt(1+4*f/ikf),q=(1+h)*.5;
+  double r=std::pow(1+f/Is,1/ne),ib=f/bf+ise*(r-1);
+  double ic=f*a/q;
+  double err=ic+ib-ie;
+  if(std::abs(err)<1e-12)return std::max(0.,ic);
+  double slope=a*(1/q-f/(q*q*ikf*h))-f*vt/(q*vaf*(Is+f))+1/bf+ise*r/(ne*(Is+f));
+  f=std::max(0.,f-err/slope);
+ }
+ return std::max(0.,ie-f/bf-ise*(std::pow(1+f/Is,1/ne)-1));
+}
+inline double q12(double o,double n,double& slope,double rail,double* baseCurrent=nullptr){
  // 2N5088: Fairchild forward-active SPICE law, including Q12 base
  // loading through R60/R57 and emitter resistance R56.
  constexpr double Is=5.911e-15,bf=1122.,ise=5.911e-15,ne=1.394,vaf=62.37,ikf=.01492;
  constexpr double rb=1000.*6800./7800.+10,re=1000.;
  double vb=rail*6800./7800.,drive=vb-o;
- if(drive<=0){slope=0;return 0;}
+ if(drive<=0){slope=0;if(baseCurrent)*baseCurrent=0;return 0;}
  double d,i=std::max(0.,seriesDiode(drive,re+(re+rb)/bf,Is,1,d));
  double v=std::clamp(drive-re*i,0.,.9);
  double ic=0,gc=0,ib=0,gb=0;
@@ -60,35 +78,44 @@ inline double q12(double o,double n,double& slope,double rail){
    if(std::abs(err)<1e-8)break;
    v=std::clamp(v-err/g,0.,std::min(.9,drive));
  }
- return ic;
+ if(baseCurrent)*baseCurrent=ib;return ic;
 }
 // Diodes Inc 1N5231B published SPICE subcircuit: reverse diode offset 2.62V,
 // IS=8.08f, N=3, RS=13.1. Forward branch is reverse-biased here.
 // R52/R43 Thevenin resistance; D7 silicon diode in parallel with R46.
 // Solve branch in current space; a monotone Newton step with analytic slopes.
+// MCC 1N5231B reverse characteristic from manufacturer Fig. 1 (10uA–20mA),
+// fit two exponential conduction mechanisms to the plotted diode curve.
+// This is a device model; no fit to compressor attenuation or THD.
 inline double zBranch(double n,double o,double& slope){
  constexpr double rt=1000.*2210./3210.,k=2210./3210.;
- constexpr double is=8.08e-15, az=3*vt, rz=13.1, rd=4990.;
+ constexpr double a1=.26781032,u1=3.7427297,a2=.01689911,u2=5.02351117,rz=1.91835325,rd=4990.;
  constexpr double id=2.52e-9,ad=1.752*vt;
- double drive=n-o*k-2.62;
+ static const double i01=1e-5*std::exp(-u1/a1),i02=1e-3*std::exp(-u2/a2);
+ double drive=n-o*k;
  if(drive<=0){slope=0;return 0;}
- double d;double i=std::max(0.,seriesDiode(drive,rt+rz+rd,is,3,d));
- // For fixed total branch current the D7||R46 voltage is:
- // v=R*(I+Is)-nVt*W(exp(log(R*Is/nVt)+R*(I+Is)/nVt)).
- // The published ordinary diode 0.568 ohm series R is negligible at these currents.
- double hi=drive/(rt+rz),lo=0.;
- for(int it=0;it<10;++it){
-    double z=std::log(rd*id/ad)+rd*(i+id)/ad;
-    double w=z>1?z-std::log(z):std::exp(z);w=std::max(w,1e-35);
-    for(int j=0;j<4;++j)w=std::max(1e-35,w-(w+std::log(w)-z)*w/(1+w));
-    double v7=rd*(i+id)-ad*w;
-    double g=rt+rz+az/(is+i)+rd/(1+w);
-    double f=(rt+rz)*i+az*std::log1p(i/is)+v7-drive;
-    slope=-k/g;
-    if(std::abs(f)<1e-8)return i;
-    if(f>0)hi=i;else lo=i;
-    double next=i-f/g;
-    i=(next>lo&&next<hi)?next:(lo+hi)*.5;
+ if(drive<1.0){double g;double i=seriesDiode(drive,rt+rz+rd,i01,a1/vt,g);slope=-k*g;return std::max(0.,i);}
+ // Direct solve of voltage across the breakdown junction, with R52/R43,
+ // Zener series resistance and D7||R46 in series.
+ double lo=0.,hi=std::min({drive,a1*std::log1p(drive/(rt*i01)),u2+a2*std::log1p(drive/(rt*1e-3))}),v=std::min(hi,4.55);
+ double i=0.;
+ for(int it=0;it<11;++it){
+   double e1=ex(v/a1),i1=i01*(e1-1);
+   // Use shifted exponent: avoids underflow in the second saturation current.
+   double i2=1e-3*ex((v-u2)/a2)-i02;
+   i=std::max(0.,i1+i2);
+   double gz=i01*e1/a1+(i2+i02)/a2;
+   double z=std::log(rd*id/ad)+rd*(i+id)/ad;
+   double w=z>1?z-std::log(z):std::exp(z);w=std::max(w,1e-35);
+   for(int j=0;j<4;++j)w=std::max(1e-35,w-(w+std::log(w)-z)*w/(1+w));
+   double v7=rd*(i+id)-ad*w;
+   double g=1+(rt+rz+rd/(1+w))*gz;
+   double f=v+(rt+rz)*i+v7-drive;
+   slope=-k*gz/g;
+   if(std::abs(f)<1e-8)return i;
+   if(f>0)hi=v;else lo=v;
+   double next=v-f/g;
+   v=(next>lo&&next<hi)?next:(lo+hi)*.5;
  }
  return i;
 }
@@ -106,18 +133,19 @@ inline double amp5d(double v,double prior,double rail=-10.){
 // Q17 reference regulator: Fairchild 2N4403 forward-active SPICE law,
 // R86/R89 base divider and C32 22uF; load from R82/R87, R60/R57,
 // R66/R79 and Q15/R83. Base companion update is semi-implicit.
-inline void biasStep(double& e,double& b,double o,double sr,bool dc){
+inline void biasStep(double& e,double& b,double o,double sr,bool dc,double n=0.,double tailNode=.2){
  constexpr double is=650.6e-18,bf=216.2,ise=58.72e-15,ne=1.829,ikf=1.079,vaf=115.7;
  constexpr double gb0=1./1000+1./2210;
  const double cap=dc?0.:22e-6*sr,prev=b;
- double ib=0.;
+ double ib=0.,q12ib=0.,dummy;
+ q12(o,n,dummy,e,&q12ib);
  for(int j=0;j<(dc?16:1);++j){
    double v=e-b,ef=ex(v/vt),er=ex(v/(ne*vt)),f=is*(ef-1.);
    double h=std::sqrt(std::max(.01,1+4*f/ikf)),q=(1+h)*.5;
    double early=1+(b+15)/vaf;
    ib=f/bf+ise*(er-1.);
    double ic=f*early/q,ge=is*ef/vt*early*(1/q-f/(q*q*ikf*h))+is*ef/(vt*bf)+ise*er/(ne*vt);
-   double load=-e/2210+std::max(0.,o-e)/7800+(o-e)/20000-e/7800+(.2-e)/220000;
+   double load=-e/2210+std::max(0.,o-e)/7800+(o-e)/20000-e/7800-q12ib*(6800./7800)+(tailNode-e)/220000;
    double gl=1./2210+(o>e?1./7800:0.)+1./20000+1./7800+1./220000;
    double de=(ic+ib-load)/(ge+gl);
    e-=std::clamp(de,-.12,.12);
@@ -200,7 +228,7 @@ void Cell::prepare(double rate,double bias,double vr14){
  trim14=std::clamp(vr14,0.,25000.);
  fs=rate;failures=0;bplus=44.45;reference=-13.2;prevDiff=last=0;
  x={30.5,30.5,31.1,31.1,.2,.2,.135,4.5};prev=x;
- biasRail=nominalRail();nominalTail=-biasRail/7800*(1122./1123.); // Q15 emitter servo at A5D=0.
+ biasRail=nominalRail();nominalTail=q15Current(0.,biasRail,.2); // Q15 emitter servo at A5D=0.
  for(int i=0;i<32;++i)solve(bias,nominalTail,true);
  zero=last;auto hold=*this;double y=tick(bias+.001,nominalTail);gain=std::max(.05,std::abs((y-zero)/.001));*this=hold;gain=std::max(.05,std::abs((y-zero)/.001));
  failures=0;
@@ -271,37 +299,42 @@ inline LoopPoint a3d(double t,double input){
    double next=y-f/(g33+gz*(1+gnodes*(a/(diIs+id)+diRs)));
    y=(next>lo&&next<hi)?next:(lo+hi)*.5;
  }
- oa=voltage(y);return {y,std::min(13.5,oa),0.};
+ oa=voltage(y);double gz;seriesDiode(oa-4.56,1.15,6.06e-15,2.97,gz);
+ double id=std::max(0.,y*gnodes-t*g37),rd=a/(diIs+id)+diRs;
+ return {y,std::min(13.5,oa),gz*rd*g37/(g33+gz*(1+rd*gnodes))};
 }
 // Q13 PNP, R47/R51/D8. Solve base loading with published Fairchild
 // forward Gummel-Poon parameters. D8 Thevenin is locally linearized.
 inline double q13(double oa,double t,double& slope){
  if(oa<=0){slope=0;return 0;}
  constexpr double is=650.6e-18,bf=216.2,ise=58.72e-15,ne=1.829,ikf=1.079,vaf=115.7;
- double d8;double i8=seriesDiode(oa,9980.+diRs,diIs,diN,d8);
- double b=oa-4990.*i8;
- double rt=4990.*(1.-4990.*d8);
- double drive=b-t;if(drive<=0){slope=0;return 0;}
- double g;double ifwd=std::max(0.,seriesDiode(drive,rt/bf,is,1,g));
- double v=std::clamp(drive-rt*ifwd/bf,0.,.9);
- double ib=0,gb=0,ic=0,gc=0;
- for(int j=0;j<4;++j){
-    double ef=ex(v/vt),er=ex(v/(ne*vt));ifwd=is*(ef-1.);
-    ib=ifwd/bf+ise*(er-1.);gb=is*ef/(bf*vt)+ise*er/(ne*vt);
-    double f=v+rt*ib-drive;
-    if(std::abs(f)<1e-8)break;
-    v=std::clamp(v-f/(1+rt*gb),0.,std::min(.9,drive));
+ constexpr double R=4990.;
+ double d8;double i8=seriesDiode(oa,2*R+diRs,diIs,diN,d8);
+ double b0=oa-R*i8,rt=R*(1-R*d8);
+ double drive=b0-t;
+ if(drive<=0){slope=0;return 0;}
+ double d;double i0=std::max(0.,seriesDiode(drive,rt/bf,is,1,d));
+ double b=std::clamp(t+drive-rt*i0/bf,t,b0);
+ double ib=0,gb=0,ic=0,gc=0,g8=0;
+ for(int j=0;j<5;++j){
+    double v=b-t,ef=ex(v/vt),er=ex(v/(ne*vt)),f=is*(ef-1.);
+    ib=f/bf+ise*(er-1.);gb=is*ef/(bf*vt)+ise*er/(ne*vt);
+    i8=seriesDiode(b,R+diRs,diIs,diN,g8);
+    double err=(b-oa)/R+i8+ib;
+    if(std::abs(err)<1e-11)break;
+    b=std::clamp(b-err/(1/R+g8+gb),t,b0);
  }
- double ef=ex(v/vt),er=ex(v/(ne*vt));ifwd=is*(ef-1.);
- ib=ifwd/bf+ise*(er-1.);gb=is*ef/(bf*vt)+ise*er/(ne*vt);
- double h=std::sqrt(1+4*ifwd/ikf),q=(1+h)*.5;
+ double v=b-t,ef=ex(v/vt),er=ex(v/(ne*vt)),f=is*(ef-1.);
+ ib=f/bf+ise*(er-1.);gb=is*ef/(bf*vt)+ise*er/(ne*vt);
+ double h=std::sqrt(1+4*f/ikf),q=(1+h)*.5;
  double early=1+(15.-b)/vaf;
- ic=ifwd*early/q;gc=is*ef/vt*early*(1/q-ifwd/(q*q*ikf*h));
- slope=-(gc+gb)/(1+rt*gb);
+ ic=f*early/q;gc=is*ef/vt*early*(1/q-f/(q*q*ikf*h));
+ double dbdt=gb/(1/R+g8+gb);
+ slope=(gc+gb)*(dbdt-1)-f*dbdt/(q*vaf);
  return ic+ib;
 }
 }
-void Timing::reset(){*this={};biasStep(rail,q17base,0.,0.,true);tailCurrent=-rail/7800*(1122./1123.);}
+void Timing::reset(){*this={};biasStep(rail,q17base,0.,0.,true);tailCurrent=q15Current(0.,rail,tailNode);}
 double Timing::tick(double det,double ratio,bool fast,bool aut,double sr){
  const double input=det/(1000.+std::max(0.,ratioR(ratio)));
  const double gc=1/(2210+1/(2.2e-6*sr)),g22=10e-6*sr+1e-6;
@@ -330,9 +363,8 @@ double Timing::tickControlVoltage(double cvMagnitude,double sr){
  double current=diff/(r+r58)+di/fac;
  c21=std::clamp(c21+current/(.1e-6*sr),0.,7.);
  out=amp5d(c21,out,rail);
- biasStep(rail,q17base,out,sr,false);
- double ie=std::max(0.,(out-rail)/7800.);
- tailCurrent=ie*(1122./1123.);return tailCurrent;
+ biasStep(rail,q17base,out,sr,false,-c21,tailNode);
+ tailCurrent=q15Current(out,rail,tailNode);return tailCurrent;
 }
 void InputBias::prepare(double rate,double trim){
  sr=rate;pos=std::clamp(trim,.0001,.9999);top=bot=prevC27=0;
@@ -369,9 +401,9 @@ void Stereo::tick(double& l,double& r,const Settings& s,int channels){
    det[c]=rectify(lev,ratio,threshold);
  }
  double li=0;
- if(s.linked)li=link.tick(std::max(det[0],det[1]),ratio,s.fastAttack,s.autoRelease,fs);
+ if(s.linked){link.tailNode=channels==1?ch[0].cell.tailVoltage():.5*(ch[0].cell.tailVoltage()+ch[1].cell.tailVoltage());li=link.tick(std::max(det[0],det[1]),ratio,s.fastAttack,s.autoRelease,fs);}
  for(int c=0;c<channels;++c){
-   auto& q=ch[c];double tail=s.linked?li:q.timing.tick(det[c],ratio,s.fastAttack,s.autoRelease,fs);
+   auto& q=ch[c];q.timing.tailNode=q.cell.tailVoltage();double tail=s.linked?li:q.timing.tick(det[c],ratio,s.fastAttack,s.autoRelease,fs);
    q.cell.biasRail=s.linked?link.rail:q.timing.rail;
    double v=q.inputBias.tick(q.c26.hp(input[c]*peak));
    double y=q.cell.tick(v,tail);

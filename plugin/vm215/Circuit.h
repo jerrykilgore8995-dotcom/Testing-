@@ -7,7 +7,7 @@ namespace vm {
 constexpr double pi=3.14159265358979323846;
 inline double db(double x){return 20*std::log10(std::max(1e-20,std::abs(x)));}
 inline double volts(double x){return .775*1.4142135623730951*std::pow(10.,x/20.);}
-constexpr double calibratedVR12=0.50172272, calibratedVR14=10071.79390970;
+constexpr double calibratedVR12=0.50170601, calibratedVR14=10070.74971297;
 struct Settings {double threshold=-10,ratio=4,makeup=0;bool fastAttack=true,autoRelease=false,linked=true,bypass=false;};
 struct Filter { double z=0,a=0; void setup(double sr,double rc){a=1/(1+1/(sr*rc));z=0;} double hp(double in){z=a*z+(1-a)*in;return in-z;} };
 class Cell {
@@ -18,6 +18,7 @@ public:
     double test(double v,double tail){return tick(v,tail);}
     double nominalTail=0.00128, bplus=44.45, reference=-13.2, zero=0, gain=1, biasRail=-10.;
     double cm() const {return x[7];}
+    double tailVoltage() const {return x[6];}
     std::uint64_t failures=0;
 private:
     static constexpr int N=8;
@@ -28,7 +29,7 @@ private:
     void stamp(const std::array<double,N>& v,double src,double tail,bool dc,double (&f)[N],double (&jac)[N][N],double& out,double& feed);
 };
 struct Timing {
-    double c20=0,c22=0,c21=0,t=0,out=0,rail=-10.,q17base=-10.3,tailCurrent=0.;
+    double c20=0,c22=0,c21=0,t=0,out=0,rail=-10.,q17base=-10.3,tailCurrent=0.,tailNode=.2;
     void reset();
     double tick(double detector,double ratio,bool fast,bool aut,double sr);
     double tickControlVoltage(double cvMagnitude,double sr);

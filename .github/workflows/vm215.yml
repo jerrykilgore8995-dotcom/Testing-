@@ -17,7 +17,7 @@ jobs:
       - name: Build and test
         shell: pwsh
         run: |
-          cmake --build build-vm215 --config Release --target VM215Measure VM215Calibrate VM215ExtraMeasure VM215SidechainMeasure VM215_VST3 --parallel 4
+          cmake --build build-vm215 --config Release --target VM215Measure VM215Calibrate VM215ExtraMeasure VM215SidechainMeasure VM215LEDCheck VM215_VST3 --parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build-vm215 -C Release --verbose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -30,6 +30,8 @@ jobs:
           & build-vm215/Release/VM215ExtraMeasure.exe | Out-File -Encoding utf8 build-vm215/extra.csv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & build-vm215/Release/VM215SidechainMeasure.exe | Out-File -Encoding utf8 build-vm215/sidechain.csv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & build-vm215/Release/VM215LEDCheck.exe | Out-File -Encoding utf8 build-vm215/led.csv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package VST3
         shell: pwsh
@@ -44,10 +46,11 @@ jobs:
           Copy-Item build-vm215/calibration.csv package/Trim-Calibration.csv
           Copy-Item build-vm215/extra.csv package/FR-and-GR-Harmonics.csv
           Copy-Item build-vm215/sidechain.csv package/Plus2dBu-and-Control-Voltage.csv
+          Copy-Item build-vm215/led.csv package/LED-Threshold-Measurements.csv
           Copy-Item build-vm215/_deps/juce-src/LICENSE.md package/JUCE-LICENSE.md
-          Compress-Archive -Path 'package/*' -DestinationPath VM215-v0.3.0-Windows-x64-VST3.zip
+          Compress-Archive -Path 'package/*' -DestinationPath VM215-v0.4.0-Windows-x64-VST3.zip
       - uses: actions/upload-artifact@v4
         with:
           name: VM215-Windows-x64-VST3
-          path: VM215-v0.3.0-Windows-x64-VST3.zip
+          path: VM215-v0.4.0-Windows-x64-VST3.zip
           if-no-files-found: error
