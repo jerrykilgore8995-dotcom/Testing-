@@ -1,0 +1,44 @@
+name: Build VM215 Windows VST3
+on:
+  push:
+    branches: [codex/vm215-nodal]
+    paths: ["plugin/vm215/**", ".github/workflows/vm215.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure x64
+        run: cmake -S plugin/vm215 -B build-vm215 -G "Visual Studio 17 2022" -A x64
+      - name: Build and test
+        shell: pwsh
+        run: |
+          cmake --build build-vm215 --config Release --target VM215Measure VM215_VST3 --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-vm215 -C Release --verbose
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & build-vm215/Release/VM215Measure.exe --bench | Out-File -Encoding utf8 build-vm215/bench.csv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & build-vm215/Release/VM215Measure.exe | Out-File -Encoding utf8 build-vm215/measurements.csv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package VST3
+        shell: pwsh
+        run: |
+          $vst = Get-ChildItem build-vm215 -Recurse -Directory -Filter 'VM215 Nodal.vst3' | Select-Object -First 1
+          if (!$vst) { throw "The VST3 bundle is missing" }
+          New-Item -ItemType Directory package | Out-Null
+          Copy-Item -Recurse $vst.FullName package
+          Copy-Item plugin/vm215/README.md package/Readme.md
+          Copy-Item build-vm215/bench.csv package/Solver-Benchmark.csv
+          Copy-Item build-vm215/measurements.csv package/Circuit-Measurements.csv
+          Copy-Item build-vm215/_deps/juce-src/LICENSE.md package/JUCE-LICENSE.md
+          Compress-Archive -Path 'package/*' -DestinationPath VM215-v0.1.0-Windows-x64-VST3.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VM215-Windows-x64-VST3
+          path: VM215-v0.1.0-Windows-x64-VST3.zip
+          if-no-files-found: error
