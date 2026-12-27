@@ -186,7 +186,7 @@ void Channel::prepare(double sr){
  // Original coupling values; effective circuit loads. C26 sees the tube branch.
  c26.setup(sr,2.2e-6*9090.);c27.setup(sr,47e-6*16667.);
  c29.setup(sr,47e-6*100000.);c30.setup(sr,22e-6*220000.);
- c31.setup(sr,47e-6*10000.);c33.setup(sr,22e-6*20000.);c46.setup(sr,2.2e-6*100000.);c94.setup(sr,47e-6*20000.);
+ c31.setup(sr,22e-6*10000.);c33.setup(sr,22e-6*20000.);c46.setup(sr,2.2e-6*100000.);c94.setup(sr,47e-6*20000.);
 }
 void Stereo::prepare(double sr){fs=sr;for(auto& c:ch)c.prepare(sr);link.reset();wet=makeup=1;ratio=4;threshold=-10;}
 void Stereo::tick(double& l,double& r,const Settings& s,int channels){
