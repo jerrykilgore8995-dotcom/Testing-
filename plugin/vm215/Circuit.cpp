@@ -103,7 +103,7 @@ void Cell::stamp(const std::array<double,N>& v,double src,double tail,bool dc,do
  // R87 passive tail path and Q15 controlled cathode-current sink.
  ground(6,-10,220000);f[6]+=tail*1000;
  // A4B common-mode KCL. VR14 centre-equivalent 10k + R65 10k in parallel R67.
- ground(7,reference,20000);ground(7,0,10000);
+ ground(7,reference,20000);ground(7,0,20000);ground(7,0,10000+trim14);
  double q=1000*hz*100e-12;f[7]+=q*(v[7]-prev[7]);j[7][7]+=q;
  // A4B ideal differential recovery: R72/C28 companion.
  double g=1./10000+hz*100e-12;
@@ -134,13 +134,18 @@ bool Cell::solve(double src,double tail,bool dc){
  }
  return false;
 }
-void Cell::prepare(double rate){
+void Cell::prepare(double rate,double bias,double vr14){
+ trim14=std::clamp(vr14,0.,25000.);
  fs=rate;failures=0;bplus=44.45;reference=-13.2;prevDiff=last=0;
  x={30.5,30.5,31.1,31.1,.2,.2,.135,4.5};prev=x;
  nominalTail=10./7800; // Q15 emitter servo at A5D=0; base-current correction in Timing.
- for(int i=0;i<32;++i)solve(0,nominalTail,true);
- zero=last;auto hold=*this;double y=tick(.001,nominalTail);gain=std::max(.05,std::abs((y-zero)/.001));*this=hold;gain=std::max(.05,std::abs((y-zero)/.001));
+ for(int i=0;i<32;++i)solve(bias,nominalTail,true);
+ zero=last;auto hold=*this;double y=tick(bias+.001,nominalTail);gain=std::max(.05,std::abs((y-zero)/.001));*this=hold;gain=std::max(.05,std::abs((y-zero)/.001));
  failures=0;
+}
+double Cell::dcAtTail(double input,double tail){
+ for(int i=0;i<25;++i)if(!solve(input,tail,true))++failures;
+ return last;
 }
 double Cell::tick(double v,double tail){
  if(!solve(std::clamp(v,-14.,14.),std::clamp(tail,0.,.0025),false))++failures;
@@ -181,10 +186,26 @@ double Timing::tick(double det,double ratio,bool fast,bool aut,double sr){
  // Q15 2N5088: emitter servo, finite forward beta.
  return ie*(1122./1123.);
 }
+void InputBias::prepare(double rate,double trim){
+ sr=rate;pos=std::clamp(trim,.0001,.9999);top=bot=prevC27=0;
+ bias=tick(0,true);
+}
+double InputBias::tick(double in,bool dc){
+ // Exact linear companion model: C27 series, R62, R50, VR12
+ // split 25k, R48/R39 1k, stock C19/C18 22uF each.
+ const double gc=dc?0.:47e-6*sr, gp=dc?0.:22e-6*sr;
+ const double gt=1/(25000*(1-pos)),gb=1/(25000*pos), gr=.001,g50=1e-5;
+ const double gx=gc+1./20000+g50, gu=gp+gr+gt,gd=gp+gr+gb;
+ const double x0=gc*(in+prevC27)/gx, u0=(.015+gp*top)/gu,d0=(-.015+gp*bot)/gd;
+ const double a=g50/gx,b=gt/gu,c=gb/gd;
+ const double w=(g50*x0+gt*u0+gb*d0)/(g50*(1-a)+gt*(1-b)+gb*(1-c));
+ double x=x0+a*w;top=u0+b*w;bot=d0+c*w;prevC27=x-in;
+ return x;
+}
 void Channel::prepare(double sr){
- cell.prepare(sr);timing.reset();feedback=0;meter=0;in2=out2=0;scale=1./cell.gain;
+ inputBias.prepare(sr);cell.prepare(sr,inputBias.bias);timing.reset();feedback=0;meter=0;in2=out2=0;scale=1./cell.gain;
  // Original coupling values; effective circuit loads. C26 sees the tube branch.
- c26.setup(sr,2.2e-6*9090.);c27.setup(sr,47e-6*16667.);
+ c26.setup(sr,2.2e-6*9090.);
  c29.setup(sr,47e-6*100000.);c30.setup(sr,22e-6*220000.);
  c31.setup(sr,22e-6*10000.);c33.setup(sr,22e-6*20000.);c46.setup(sr,2.2e-6*100000.);c94.setup(sr,47e-6*20000.);
 }
@@ -203,13 +224,13 @@ void Stereo::tick(double& l,double& r,const Settings& s,int channels){
  if(s.linked)li=link.tick(std::max(det[0],det[1]),ratio,s.fastAttack,s.autoRelease,fs);
  for(int c=0;c<channels;++c){
    auto& q=ch[c];double tail=s.linked?li:q.timing.tick(det[c],ratio,s.fastAttack,s.autoRelease,fs);
-   double v=q.c27.hp(q.c26.hp(input[c]*peak));
+   double v=q.inputBias.tick(q.c26.hp(input[c]*peak));
    double y=q.cell.tick(v,tail);
    double z=q.c30.hp(q.c29.hp(y-q.cell.zero))*q.scale;
    q.feedback=z; // feedback pickoff before compressor output control.
    double vout=q.c94.hp(q.c46.hp(q.c33.hp(z)*makeup));
    out[c]=input[c]+wet*(vout/peak-input[c]);
-   double ma=1-std::exp(-1/(.045*fs)); q.in2+=ma*(v*v-q.in2);q.out2+=ma*(z*z-q.out2);double target=q.in2>1e-8?std::clamp(10*std::log10((q.in2+1e-10)/(q.out2+1e-10)),0.,40.):0.;
+   double ma=1-std::exp(-1/(.045*fs)); double va=v-q.inputBias.bias; q.in2+=ma*(va*va-q.in2);q.out2+=ma*(z*z-q.out2);double target=q.in2>1e-8?std::clamp(10*std::log10((q.in2+1e-10)/(q.out2+1e-10)),0.,40.):0.;
    q.meter+=(target-q.meter)*ma;
  }
  l=out[0];if(channels>1)r=out[1];

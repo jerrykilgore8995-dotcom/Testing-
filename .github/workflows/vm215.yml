@@ -17,13 +17,17 @@ jobs:
       - name: Build and test
         shell: pwsh
         run: |
-          cmake --build build-vm215 --config Release --target VM215Measure VM215_VST3 --parallel 4
+          cmake --build build-vm215 --config Release --target VM215Measure VM215Calibrate VM215ExtraMeasure VM215_VST3 --parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build-vm215 -C Release --verbose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & build-vm215/Release/VM215Measure.exe --bench | Out-File -Encoding utf8 build-vm215/bench.csv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & build-vm215/Release/VM215Measure.exe | Out-File -Encoding utf8 build-vm215/measurements.csv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & build-vm215/Release/VM215Calibrate.exe | Out-File -Encoding utf8 build-vm215/calibration.csv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & build-vm215/Release/VM215ExtraMeasure.exe | Out-File -Encoding utf8 build-vm215/extra.csv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package VST3
         shell: pwsh
@@ -35,10 +39,12 @@ jobs:
           Copy-Item plugin/vm215/README.md package/Readme.md
           Copy-Item build-vm215/bench.csv package/Solver-Benchmark.csv
           Copy-Item build-vm215/measurements.csv package/Circuit-Measurements.csv
+          Copy-Item build-vm215/calibration.csv package/Trim-Calibration.csv
+          Copy-Item build-vm215/extra.csv package/FR-and-GR-Harmonics.csv
           Copy-Item build-vm215/_deps/juce-src/LICENSE.md package/JUCE-LICENSE.md
-          Compress-Archive -Path 'package/*' -DestinationPath VM215-v0.1.0-Windows-x64-VST3.zip
+          Compress-Archive -Path 'package/*' -DestinationPath VM215-v0.2.0-Windows-x64-VST3.zip
       - uses: actions/upload-artifact@v4
         with:
           name: VM215-Windows-x64-VST3
-          path: VM215-v0.1.0-Windows-x64-VST3.zip
+          path: VM215-v0.2.0-Windows-x64-VST3.zip
           if-no-files-found: error
