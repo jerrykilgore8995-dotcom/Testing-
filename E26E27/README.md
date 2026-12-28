@@ -16,12 +16,14 @@ SPICE library are distinct simplifications, not interchangeable reference solver
 - Reduced: ideal matched translinear current law, 1 detector step and trapezoidal timing.
 
 The table retains DC behavior of the transistor topology but does not include
-junction charges or C1 dynamics. The active rectifier feedback, sidechain VCA
-control law, ratio bias network, full op-amp stages, capacitor ESR/leakage,
+junction charges or C1 dynamics. The T6/T7 rectifier ratio/bias network, independent sidechain VCA feedback
+and nominal control divider are now reduced from schematic values. Real device
+rectifier feedback and full op-amp stages, capacitor ESR/leakage,
 preamplifier/fader, noise and rail interactions still need circuit implementation.
 Controls follow nominal E labels but actual gain and timing are not verified.
-The input calibration assumes +18 dBu at a full-scale sine. This stage uses
-a peak signal detector with ideal precision diode OR and a provisional static ratio.
+The input calibration assumes +18 dBu at a full-scale sine. This stage uses an ideal full-wave precision rectifier, actual nominal ratio
+feedback/bias resistors, ideal precision diode OR and a sidechain VCA feedback path.
+Ratio contact labels and CV loading remain assumptions; not a calibrated transfer.
 Do not compare the plotted errors from table_validation to an analog unit:
 they quantify only how closely the chosen reduction fits the *same* provisional
 DC simulator.

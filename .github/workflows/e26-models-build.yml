@@ -31,7 +31,7 @@ jobs:
             Copy-Item "E26E27/about/$v.txt" "$stage/About Me.txt"
             Copy-Item bench-windows.csv "$stage/CPU benchmark.csv"
             Copy-Item build/_deps/juce-src/LICENSE.md "$stage/JUCE-LICENSE.md"
-            Compress-Archive -Path "$stage/*" -DestinationPath "release/E26-Lab-$v-v0.1-Windows-x64-VST3.zip"
+            Compress-Archive -Path "$stage/*" -DestinationPath "release/E26-Lab-$v-v0.2-Windows-x64-VST3.zip"
           }
       - uses: actions/upload-artifact@v4
         with:

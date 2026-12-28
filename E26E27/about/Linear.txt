@@ -1,4 +1,4 @@
-E26 Lab - Linear v0.1.0 EXPERIMENTAL | Windows x64 VST3
+E26 Lab - Linear v0.2.0 EXPERIMENTAL | Windows x64 VST3
 Engine: same nonlinear 202C provisional transistor DC MNA-derived grid
 as Cubic, bilinear interpolation, implicit input port loading.
 Two detector substeps, backward-Euler release companion network.
@@ -10,9 +10,10 @@ Actual 202C internal topology: drawing 340140 rev 02. Six selected
 resistors and individual device models not verified. Device parameters
 are illustrative, not manufacturer models; static DC reduction omits
 internal junction capacitances, C1, dynamic memory and noise. No exact
-board-level op amp, balanced signal path, ratio bias, sidechain feedback
-or supply model yet. Interim rectifier/ratio mapping and ideal diode
-link; timing resistors/capacitors drawn from original E27. +18 dBu
+board-level op amp, balanced signal path, exact device-level rectifier or supply model yet.
+Reduced ideal rectifier, original ratio bias resistor branches and separate
+sidechain VCA feedback with provisional control-port loading; ideal diode link.
+Timing resistors/capacitors drawn from original E27. +18 dBu
 calibration assumes full scale sine. Makeup and attack/release labels
 are controls, not independently verified timings. Use for comparison
 only; final models require hardware/circuit reference validation.
