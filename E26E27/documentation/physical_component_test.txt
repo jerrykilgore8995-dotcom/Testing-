@@ -1,0 +1,5 @@
+sensitivity ONLY a2=0 K2 -207.509 dB
+sensitivity ONLY a2=0.001 K2 -99.9582 dB
+sensitivity ONLY a2=0.01 K2 -79.9579 dB
+rail 20mA DC V=17.8, 40mA steady V=17.6
+15k Johnson density nV/sqrtHz=15.7157

@@ -84,7 +84,7 @@ board,section,designator,type,value,status
 82E26,detector,R42,R,1.2M,readable nominal; verify against original
 82E26,detector,R43,R,1.6M,readable nominal; verify against original
 82E26,detector,R44,R,3.9M,readable nominal; verify against original
-82E26,detector,R45,R,820k,readable nominal; verify against original
+82E26,detector,R45,R,620k,readable nominal; verify against original
 82E26,detector,C17,C,22p,readable nominal; verify against original
 82E26,detector,C18,C,6.8u 35V,readable nominal; verify against original
 82E26,detector,C24-C25,C,10u 35V each,readable nominal; verify against original
