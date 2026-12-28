@@ -1,0 +1,74 @@
+E26/E27 v0.3 INTEGRATED VALIDATION -- 2026-12-27
+Source commit 7056cbca2bfbed6aa105beb5bdd51b8fcb124dd6
+Windows CI build 52225564593. All three Win x64 VST3 builds succeeded.
+Reference: 82E26/82E27 board schematic and 202C rev 02 device topology,
+ngspice 44.2 with TI NE5534/TL081 macro models and documented proxies.
+No vacuum tubes, transformers, or artificial saturation stages.
+No physical SSL unit was available, no claim of >=90% hardware accuracy.
+
+Small-signal path (20 Hz..20 kHz, 7 points, group delay removed):
+  Cubic 2x: worst gain error .0134 dB, phase 1.426 degrees.
+  Linear 2x: worst gain error .0180 dB, phase 1.426 degrees.
+  Precision 4x: worst gain error .0043 dB, phase .879 degrees.
+Reference AC is infinitesimal at TH=0. Runtime -24 dBFS at high threshold,
+both below compression. Model uncertainty is not included in these errors.
+Cubic 1 kHz / -6 dBu: K2 -100.11 vs ref -100.97 dB normalized;
+K3 -116.90 vs ref -116.41 dB normalized.
+Cubic 1 kHz / +12 dBu compressed: THD .0765% vs ref .0786%.
+Cubic 100 Hz / +12 dBu compressed: THD .7786% vs ref .7892%.
+Harmonic-by-harmonic differences remain; at 100Hz compressed the K2
+level differs by ~24 dB even though dominant K3 and total THD are close.
+Tight reference reruns at 5/10kHz show low-level THD sensitivity to solver
+tolerances. See Reference harmonic sweep.csv. No single total accuracy score.
+
+Ratio test against offline E26/E27 reference at threshold -18 dBFS nominal:
+2:1, 4:1, 10:1 each at -18/-12/-6/0 dBFS sine input.
+Largest absolute GR difference .324 dB. Ratio-dependent threshold
+interaction preserved. G-series behavior is a useful secondary check,
+not a substitute for measured E hardware. Auto uses the actual
+91k/.47u and 750k/6.8u timing branches; no extra envelope algorithm.
+
+Noise on default; analysis tests noise off except noise test. Measured
+runtime digital noise floor about -122 dBFS RMS, 60/120 Hz hum present
+at modeled levels. NOT verified factory console PSU noise. Actual console
+ground coupling, upstream ripple, aging, component tolerances and
+connected gear change noise and distortion. Do not interpret these as
+SSL published measurements. Individual 202C factory trim values and
+matched discrete transistor parameters remain provisional. Actual 202C
+historical typical harmonic spec is not a unique calibration target.
+Original small capacitors linear, estimated nonlinearity of main and
+sidechain electrolytic/tantalum caps only; no calibrated dielectric
+absorption or exact manufacturer part series. The optional mix amp is
+a circuit-derived linear approximation. Rectifier and opamp reductions
+do not model every transistor, junction storage, or output crossover.
+Fixed analog loading: nominal source 47 ohm, output 10k; no hardware
+external load control. Simplified rail sag/PSRR plus representative
+ripple; not exact full console power supply or ground wiring.
+
+Windows native DSP-only CPU at 44.1k (600 blocks each):
+                  256 mean / max (ms)    512 mean / max (ms)
+Cubic                  .856 / 1.208          1.697 / 1.920
+Linear                 .731 / 1.536          1.451 / 1.656
+Precision              1.756 / 2.028          3.524 / 4.425
+Deadlines 5.805 / 11.610 ms. All measured blocks below deadlines.
+Actual DAW scheduling and user's Ryzen 8745HS are not tested here.
+Reported FIR latency: 60 samples (2x) / 90 samples (4x), 1.36/2.04 ms
+at 44.1k, distinct from realtime execution time; no lookahead.
+Stress test at 44.1, 48 and 96k sample rates with randomized full-scale
+stereo input and automated controls passed finite output checks in all 3.
+No PluginDoctor/Studio One/Reaper host scan or official VST3 validator
+was run; Windows x64 binary and bundle verified separately.
+
+Full level sweep.csv: input tones 100 Hz, 1k, 5k, 10k at -18/-12/-8/-4/
+0/+4/+8/+12/+18 dBu, 4:1, high threshold, fixed 0.1 s release, 3 ms
+attack. K2..K20 normalized to fundamental 0 dBFS, blank bins above Nyquist.
+Harmonic measurements reflect observable in-band harmonics, not THD+N.
+Timing tests: 63% attack and 37% release, includes oversampling input
+delay. Factory labels need not equal single RC time constants. The
+measurements do not assert exactly those analog test definitions.
+
+No arbitrary grit/THD multiplier. The numerical variants share the
+same circuit-derived model and differ in interpolation, integration and
+oversampling, not three unrelated black-box algorithms. Choose Precision
+4x for closest measured phase and strongest antialias filtering; Cubic
+2x for best CPU/accuracy compromise, Linear 2x as a cheaper comparator.
