@@ -1,0 +1,5 @@
+unit,input_mA,EC_V,positive_rail_mA,negative_rail_mA
+audio_left,0,0,10.1159639,8.65542927
+audio_right,0,0,10.1160161,8.65543823
+sidechain_left,0,0,9.99229435,8.64572444
+sidechain_right,0,0,9.987268,8.64562273

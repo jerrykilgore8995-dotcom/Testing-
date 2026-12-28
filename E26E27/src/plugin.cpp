@@ -39,6 +39,14 @@ public:
         for(int i=0;i<buf.getNumSamples();++i){float a=l[i],b=r?r[i]:a;engine.process(a,b,p);l[i]=a;if(r)r[i]=b;}
         meter.store(p.bypass?0.f:float(engine.reduction()),std::memory_order_relaxed);
     }
+    void processBlockBypassed(juce::AudioBuffer<float>& buf,juce::MidiBuffer&) override{
+        juce::ScopedNoDenormals noDenormals;
+        auto q=readParameters();q.bypass=true;
+        if(buf.getNumChannels()<1)return;
+        auto* l=buf.getWritePointer(0);auto* r=buf.getNumChannels()>1?buf.getWritePointer(1):nullptr;
+        for(int i=0;i<buf.getNumSamples();++i){float a=l[i],b=r?r[i]:a;engine.process(a,b,q);l[i]=a;if(r)r[i]=b;}
+        meter.store(0.f,std::memory_order_relaxed);
+    }
     bool acceptsMidi()const override{return false;} bool producesMidi()const override{return false;}
     bool isMidiEffect()const override{return false;} double getTailLengthSeconds()const override{return 0.;}
     int getNumPrograms()override{return 1;}int getCurrentProgram()override{return 0;}void setCurrentProgram(int)override{}
@@ -50,63 +58,122 @@ public:
     void getStateInformation(juce::MemoryBlock& dest)override{auto xml=state.copyState().createXml();copyXmlToBinary(*xml,dest);}
     void setStateInformation(const void* bytes,int size)override{auto xml=getXmlFromBinary(bytes,size);if(xml&&xml->hasTagName(state.state.getType()))state.replaceState(juce::ValueTree::fromXml(*xml));}
 };
+// Original panel design: independent instrument-style layout, not a
+// recreation of any proprietary plugin interface or branded faceplate.
+class PanelLook final : public juce::LookAndFeel_V4 {
+public:
+    PanelLook(){
+        setColour(juce::Slider::textBoxTextColourId,juce::Colour(0xffefe4cf));
+        setColour(juce::Slider::textBoxBackgroundColourId,juce::Colour(0xff20262a));
+        setColour(juce::Slider::textBoxOutlineColourId,juce::Colour(0xff444e52));
+        setColour(juce::ToggleButton::textColourId,juce::Colour(0xffe2e0d9));
+        setColour(juce::ToggleButton::tickColourId,juce::Colour(0xffd8a66b));
+        setColour(juce::ToggleButton::tickDisabledColourId,juce::Colour(0xff6f797e));
+    }
+    void drawRotarySlider(juce::Graphics& g,int x,int y,int width,int height,float pos,
+                          float start,float end,juce::Slider&) override {
+        auto b=juce::Rectangle<float>(float(x),float(y),float(width),float(height)).reduced(7);
+        float cx=b.getCentreX(),cy=b.getCentreY(),r=juce::jmin(b.getWidth(),b.getHeight())*.40f;
+        for(int t=0;t<=20;++t){
+            float a=start+(end-start)*t/20.f;
+            auto v=juce::Point<float>(std::sin(a),-std::cos(a));
+            g.setColour(t%5==0?juce::Colour(0xffa3a6a4):juce::Colour(0xff555e64));
+            g.drawLine(cx+v.x*(r+5),cy+v.y*(r+5),cx+v.x*(r+9),cy+v.y*(r+9),t%5==0?1.6f:.8f);
+        }
+        juce::Path track,fill;track.addCentredArc(cx,cy,r+2,r+2,0,start,end,true);
+        fill.addCentredArc(cx,cy,r+2,r+2,0,start,start+(end-start)*pos,true);
+        g.setColour(juce::Colour(0xff434b51));g.strokePath(track,juce::PathStrokeType(2.2f));
+        g.setColour(juce::Colour(0xffd8a66b));g.strokePath(fill,juce::PathStrokeType(2.2f));
+        g.setColour(juce::Colour(0xff14191c));g.fillEllipse(cx-r-1,cy-r+2,2*r+2,2*r+2);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff646d74),cx,cy-r,juce::Colour(0xff282e33),cx,cy+r,false));
+        g.fillEllipse(cx-r,cy-r,2*r,2*r);
+        g.setColour(juce::Colour(0xff91999d));g.drawEllipse(cx-r,cy-r,2*r,2*r,1);
+        g.setColour(juce::Colour(0xff30373d));g.fillEllipse(cx-r*.77f,cy-r*.77f,1.54f*r,1.54f*r);
+        float angle=start+(end-start)*pos;
+        auto v=juce::Point<float>(std::sin(angle),-std::cos(angle));
+        g.setColour(juce::Colour(0xfff0ca90));g.drawLine(cx+v.x*r*.48f,cy+v.y*r*.48f,cx+v.x*r*.87f,cy+v.y*r*.87f,3.f);
+    }
+};
 class LabEditor final : public juce::AudioProcessorEditor, private juce::Timer {
-    LabProcessor& p;
+    LabProcessor& p;PanelLook look;
     using VA=juce::AudioProcessorValueTreeState;
-    juce::Slider threshold,makeup;
-    juce::ComboBox ratio,attack,release;
-    juce::ToggleButton noise{"Noise"},mix{"Mix amp"},bypass{"Bypass"};
-    std::unique_ptr<VA::SliderAttachment> tA,mA;
-    std::unique_ptr<VA::ComboBoxAttachment> rA,aA,reA;
+    std::array<juce::Slider,5> knobs;
+    juce::ToggleButton noise{"Circuit noise"},mix{"Mix amp"},bypass{"Bypass"};
+    std::array<std::unique_ptr<VA::SliderAttachment>,5> attachments;
     std::unique_ptr<VA::ButtonAttachment> nA,miA,bA;
     float gr=0;
-    void timerCallback() override {gr=p.gainReduction();repaint(20,57,getWidth()-40,45);}
+    void timerCallback() override {
+        float target=p.gainReduction();
+        gr+=(target-gr)*(target>gr?.62f:.23f);
+        repaint(480,13,280,102);
+    }
+    void meter(juce::Graphics& g){
+        auto b=juce::Rectangle<float>(480,12,280,103);
+        g.setColour(juce::Colour(0xff11181c));g.fillRoundedRectangle(b,8);
+        g.setColour(juce::Colour(0xffb7a78b));g.fillRoundedRectangle(b.reduced(5),5);
+        auto face=b.reduced(8);g.setColour(juce::Colour(0xffe9dbc0));g.fillRoundedRectangle(face,4);
+        float cx=face.getCentreX(),cy=face.getBottom()+49.f,r=115.f;
+        // Wide, shallow moving-coil reduction scale, increasing clockwise.
+        float start=-.95f,end=.95f;
+        g.setColour(juce::Colour(0xff554b3e));
+        juce::Path arc;arc.addCentredArc(cx,cy,r,r,0,start,end,true);g.strokePath(arc,juce::PathStrokeType(1.3f));
+        for(int v=0;v<=20;v++){
+            float a=start+(end-start)*v/20.f;
+            auto dir=juce::Point<float>(std::sin(a),-std::cos(a));
+            g.setColour(v>=15?juce::Colour(0xff985235):juce::Colour(0xff51493d));
+            g.drawLine(cx+dir.x*r,cy+dir.y*r,cx+dir.x*(r-(v%5==0?10:5)),cy+dir.y*(r-(v%5==0?10:5)),v%5==0?1.4f:.8f);
+            if(v%5==0){g.setFont(10.f);g.drawText(juce::String(v),int(cx+dir.x*(r+12)-12),int(cy+dir.y*(r+12)-8),24,15,juce::Justification::centred);}
+        }
+        float a=start+(end-start)*juce::jlimit(0.f,1.f,gr/20.f);
+        auto dir=juce::Point<float>(std::sin(a),-std::cos(a));
+        g.saveState();g.reduceClipRegion(face.toNearestInt());
+        g.setColour(juce::Colour(0xff984f37));g.drawLine(cx+dir.x*30,cy+dir.y*30,cx+dir.x*(r-2),cy+dir.y*(r-2),2.f);
+        g.restoreState();
+        g.setFont(juce::Font(12.f,juce::Font::bold));g.setColour(juce::Colour(0xff524b3f));
+        g.drawText("GAIN REDUCTION",493,18,120,16,juce::Justification::centredLeft);
+        g.drawText(juce::String(gr,1)+" dB",663,18,83,16,juce::Justification::centredRight);
+    }
 public:
     explicit LabEditor(LabProcessor& owner):AudioProcessorEditor(owner),p(owner){
-        for(auto* s:{&threshold,&makeup}){
-            s->setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-            s->setTextBoxStyle(juce::Slider::TextBoxBelow,false,76,24);
-            s->setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(0xff59c3b6));
-            addAndMakeVisible(*s);
+        setLookAndFeel(&look);
+        const char* ids[]={"threshold","ratio","attack","release","makeup"};
+        const char* names[]={"Threshold","Ratio","Attack","Release","Makeup"};
+        for(int i=0;i<5;++i){
+            auto& k=knobs[i];k.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            k.setRotaryParameters(juce::MathConstants<float>::pi*1.25f,juce::MathConstants<float>::pi*2.75f,true);
+            k.setTextBoxStyle(juce::Slider::TextBoxBelow,false,90,24);
+            k.setName(names[i]);k.setTooltip(names[i]);addAndMakeVisible(k);
+            attachments[i]=std::make_unique<VA::SliderAttachment>(p.parameters(),ids[i],k);
         }
-        ratio.addItemList({"2:1","4:1","10:1","1.5:1"},1);
-        attack.addItemList({"0.1 ms","0.3 ms","1 ms","3 ms","10 ms","30 ms"},1);
-        release.addItemList({"0.1 s","0.3 s","0.6 s","1.2 s","Auto"},1);
-        for(auto* b:{&ratio,&attack,&release})addAndMakeVisible(*b);
         for(auto* b:{&noise,&mix,&bypass})addAndMakeVisible(*b);
-        auto& st=p.parameters();
-        tA=std::make_unique<VA::SliderAttachment>(st,"threshold",threshold);
-        mA=std::make_unique<VA::SliderAttachment>(st,"makeup",makeup);
-        rA=std::make_unique<VA::ComboBoxAttachment>(st,"ratio",ratio);
-        aA=std::make_unique<VA::ComboBoxAttachment>(st,"attack",attack);
-        reA=std::make_unique<VA::ComboBoxAttachment>(st,"release",release);
-        nA=std::make_unique<VA::ButtonAttachment>(st,"noise",noise);
-        miA=std::make_unique<VA::ButtonAttachment>(st,"mix",mix);
-        bA=std::make_unique<VA::ButtonAttachment>(st,"bypass",bypass);
-        setSize(600,270);startTimerHz(30);
+        nA=std::make_unique<VA::ButtonAttachment>(p.parameters(),"noise",noise);
+        miA=std::make_unique<VA::ButtonAttachment>(p.parameters(),"mix",mix);
+        bA=std::make_unique<VA::ButtonAttachment>(p.parameters(),"bypass",bypass);
+        setSize(780,305);startTimerHz(40);
     }
-    ~LabEditor() override {stopTimer();}
+    ~LabEditor() override {stopTimer();setLookAndFeel(nullptr);}
     void resized() override{
-        threshold.setBounds(18,126,120,112);makeup.setBounds(462,126,120,112);
-        ratio.setBounds(152,143,92,30);attack.setBounds(254,143,92,30);release.setBounds(356,143,92,30);
-        noise.setBounds(152,199,90,30);mix.setBounds(254,199,100,30);bypass.setBounds(356,199,100,30);
+        for(int i=0;i<5;++i)knobs[i].setBounds(22+i*150,142,136,116);
+        noise.setBounds(23,269,139,26);mix.setBounds(172,269,120,26);bypass.setBounds(315,269,120,26);
     }
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff18242b));
-        g.setColour(juce::Colour(0xffe0ecec));g.setFont(22.f);
-        g.drawText(p.getName(),20,12,getWidth()-40,29,juce::Justification::centredLeft);
-        g.setFont(12.f);g.setColour(juce::Colour(0xffa7bdc1));
-        g.drawText("STEREO BUS DYNAMICS",20,39,240,17,juce::Justification::centredLeft);
-        g.drawText("GAIN REDUCTION  "+juce::String(gr,1)+" dB",330,39,250,17,juce::Justification::centredRight);
-        auto r=juce::Rectangle<float>(20,65,560,15);
-        g.setColour(juce::Colour(0xff0c151a));g.fillRoundedRectangle(r,4);
-        g.setColour(juce::Colour(0xff59c3b6));g.fillRoundedRectangle(r.withWidth(r.getWidth()*juce::jlimit(0.f,1.f,gr/20.f)),4);
-        g.setColour(juce::Colour(0xffa7bdc1));
-        for(int i=0;i<=4;i++)g.drawText(juce::String(i*5),20+i*140-8,82,20,18,juce::Justification::centred);
+        g.fillAll(juce::Colour(0xff242d32));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff3a4348),0,0,juce::Colour(0xff20282d),0,305,false));
+        g.fillRoundedRectangle(5,5,770,295,8);
+        g.setColour(juce::Colour(0xff12191c));g.drawRoundedRectangle(5,5,770,295,8,1.4f);
+        g.setColour(juce::Colour(0xffdeaa6c));g.setFont(juce::Font(30.f,juce::Font::bold));
+        g.drawText("E26 / E27",22,16,440,36,juce::Justification::centredLeft);
+        g.setColour(juce::Colour(0xffede5d6));g.setFont(17.f);
+        g.drawText(VCA_VARIANCE==3?"GOLD CAN  /  STEREO DYNAMICS":"STEREO DYNAMICS  /  LAB",24,53,440,22,juce::Justification::centredLeft);
+        g.setColour(juce::Colour(0xffa9b3b4));g.setFont(12.f);
+        g.drawText("Circuit Dynamics Lab  /  v0.9  /  "+juce::String(ENGINE_MODE==2?4:2)+"x",24,80,440,19,juce::Justification::centredLeft);
+        meter(g);
+        g.setColour(juce::Colour(0xff141c21));g.fillRoundedRectangle(15,119,750,144,6);
+        g.setColour(juce::Colour(0xffaaa69a));g.setFont(juce::Font(12.f,juce::Font::bold));
         const char* names[]={"THRESHOLD","RATIO","ATTACK","RELEASE","MAKEUP"};
-        int xs[]={18,152,254,356,462},ws[]={120,92,92,92,120};
-        for(int i=0;i<5;i++)g.drawText(names[i],xs[i],110,ws[i],18,juce::Justification::centred);
-        g.drawText("Nominal calibration: +18 dBu = 0 dBFS",20,244,560,18,juce::Justification::centred);
+        for(int i=0;i<5;++i)g.drawText(names[i],22+i*150,124,136,18,juce::Justification::centred);
+        g.setColour(juce::Colour(0xff9fa9aa));g.setFont(11.f);
+        g.drawText("+18 dBu = 0 dBFS  |  "+juce::String(ENGINE_MODE==2?90:60)+" samples",460,271,298,22,juce::Justification::centredRight);
     }
 };
 juce::AudioProcessorEditor* LabProcessor::createEditor(){return new LabEditor(*this);}

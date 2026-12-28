@@ -1,15 +1,18 @@
-E26 Lab - Gold Can Primary 4x, v0.8
-Selected working E-series model: four independent 202C virtual units with
-random 1–3% BJT pair AREA mismatch, seed 20261228 (24 pair differences,
-1.093–2.885%, mean 1.870%). No added harmonic injection.
+E26 Lab - Gold Can Primary 4x, v0.9
+Four independent 202C virtual units; random 1–3% BJT pair AREA mismatch,
+seed 20261228 (24 pair differences, 1.093–2.885%, mean 1.870%).
 4x bicubic SPICE terminal table interpolation, trapezoidal timing,
-90 host samples reported latency (2.04ms at 44.1kHz). 1.5/2/4/10 ratios.
-R15 retained 750 ohm per drawing; 10:1 progressive knee unaltered, as
-accepted by user. New 1.5 ratio uses switched R40/R41 values.
-v0.8: per-specimen EC-pin loading through 909 ohms, local positive/negative
-rail derivatives, gain-dependent transistor noise and separate circuit
-Johnson/amp noise sources. No generic output hiss or saturation.
-Reduced nonideal opamp, charge-based caps and representative PSU; some
-component coefficients and historical trims remain provisional.
-No verified 90% hardware accuracy claim; see V08.md for measured reference
-comparisons, limitations and runtime tests. Independent project, not SSL.
+90 host samples latency (2.04 ms at 44.1kHz). 1.5/2/4/10 ratios.
+R15=750 ohm per drawing, 10:1 progressive knee and 1.5:1 extension unchanged.
+v0.8: per-specimen control-port modulation through 909 ohms, local rail
+derivatives, gain-dependent transistor noise and circuit Johnson/amp noise.
+v0.9: physical passive dielectric relaxation, leakage and dispersive ESR;
+original nonlinear charge law; vendor-macro overload limit/recovery,
+overload-only local substeps; independent per-specimen DC rail load;
+PSRR coefficients from vendor macro AC; faster mirrored oversampling FIR.
+New original rotary-control panel and gain-reduction meter.
+This is a reduced real-time circuit-derived engine, not transistor-per-
+sample emulation of every integrated circuit. Historical capacitor types,
+device trims, ground impedance and PSU noise are not physically measured.
+Reference validation in V09.md and CSVs. No verified 90% hardware claim.
+Independent project, not affiliated with SSL.
