@@ -1,0 +1,35 @@
+name: E26 quick actual-VST3 comparisons
+on:
+  push:
+    branches: [e26-gold-can-quick-check]
+    paths: ['e26_audio_test/run_e26_quick.py', '.github/workflows/e26-gold-can-quick.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        cfg: [1, 2, 3, 4]
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --disable-pip-version-check numpy==1.26.4 scipy==1.13.1 pedalboard==0.9.22 soundfile==0.12.1 pyloudnorm==0.1.1
+      - name: Measure real E26 and render excerpts
+        env:
+          E26_QUICK: ${{ matrix.cfg }}
+          EXPECTED_FLAC_SHA: b0b75773ebb53c2e7b2fce8e48cd1d0bfeb696e340a7fc8efa5697e9add39b17
+          PYTHONUNBUFFERED: '1'
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+        run: python e26_audio_test/run_e26_quick.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e26-quick-${{ matrix.cfg }}
+          path: e26_audio_test/results/*
+          retention-days: 7
