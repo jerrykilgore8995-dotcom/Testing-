@@ -1,4 +1,4 @@
-E26 Lab - Gold Can Primary 4x, v0.10
+E26 Lab - Gold Can Primary 4x, v0.11
 Four independent 202C virtual units; random 1–3% BJT pair AREA mismatch,
 seed 20261228 (24 pair differences, 1.093–2.885%, mean 1.870%).
 4x bicubic SPICE terminal table interpolation, trapezoidal timing,
@@ -15,9 +15,14 @@ MnO2 tantalum voltage/bias-dependent differential charge and reverse
 leakage; vendor-macro loaded TIA impedance/curvature fits; actual
 receiving capacitor and resistor load companion; shared output return
 and estimated parasitic PCB coupling. No arbitrary output waveshaper.
+v0.11: T6/T7 manufacturer-TL081 full resistor/diode circuit terminal
+tables, independent vendor dynamic identification, 8x local detector and
+timing integration, bilateral stereo 1N4148 link current solve; LF351/LM324
+vendor-derived loaded control states, realistic threshold wiper loading,
+meter and rail load coupling. No manufacturer netlist redistribution.
 Original rotary-control panel and gain-reduction meter.
 This is a reduced real-time circuit-derived engine, not transistor-per-
 sample emulation of every integrated circuit. Historical capacitor types,
 device trims, ground impedance and PSU noise are not physically measured.
-Reference validation in V10.md and CSVs. No verified 90% hardware claim.
+Reference validation in V11.md and CSVs. No verified 90% hardware claim.
 Independent project, not affiliated with SSL.

@@ -15,6 +15,7 @@
 #include "vca_primary_noise_rails.hpp"
 #include "vca_primary_control.hpp"
 #include "vca_primary_current.hpp"
+#include "sidechain_circuit.hpp"
 namespace e26e27 {
 inline double clamp(double x,double l,double h){return std::clamp(x,l,h);}
 inline double db(double x){return 20*std::log10(std::max(1e-12,x));}
@@ -421,6 +422,7 @@ template<int Mode,int Mismatch=0> class Engine{
             t5=tl081(33000,22e-12,10000);
         VCA<Mode,false,Mismatch> a;VCA<Mode,true,Mismatch> d;
         RC rect{},mixLF{},mixHF{};
+        DetectorStage detector{};
         Random rng{};
         double drive=0,phasePrev=0,phaseOut=0;
     };
@@ -428,7 +430,7 @@ template<int Mode,int Mismatch=0> class Engine{
     std::array<Halfband,2> up{},down{},up2{},down2{};
     std::array<std::array<float,90>,2> dry{};
     unsigned dryPos=0;
-    ReleaseNetwork rel{4};Supply supply{};
+    ReleaseNetwork rel{4};Supply supply{};ControlStages controls{};
     int last=4;bool priming=false;
     std::array<double,2> traceV{},tracePrev{};double groundI=0.;
     double dt=1./88200.,gr=0,thr=0,mk=0,sideEC=0,mainEC=0,bw=44100.;
@@ -446,14 +448,31 @@ template<int Mode,int Mismatch=0> class Engine{
         const double x[2]={l*peak,r*peak};
         const int ratio=std::clamp(p.ratio,0,3),rr=std::clamp(p.release,0,4);
         const double attack=attack_ohms[std::clamp(p.attack,0,5)];
-        if(rr!=last){double s=rel.voltage();rel=ReleaseNetwork(rr);if constexpr(Mismatch==3)rel.configure(dt,rr);rel.initial(s);last=rr;}
+        if(rr!=last){double s=rel.voltage();rel=ReleaseNetwork(rr);if constexpr(Mismatch==3)rel.configure(dt*.5,rr);rel.initial(s);last=rr;}
         mk+=(clamp(p.makeup,0.,15.)-mk)*std::min(1.,dt/.003);
         thr+=(clamp(p.threshold+26.,-15.,15.)-thr)*std::min(1.,dt/.003);
         const double thW=-12.*(10000./17800.)*(thr/15.);
-        const double ctrlTarget=clamp(cvDivider*(rel.voltage()-100000./360000.*thW)+.001153,cmin,cmax);
-        sideEC+=(ctrlTarget-sideEC)*dt/(dt+100.*100e-9*(Mismatch==3?c11ControlScale:1.));
-        
+        // D2/R16/D3 makeup reference and loaded pot, retaining supply voltage dependence.
+        double wiper=mk/15.,mkR=25000.*wiper*(1-wiper);
+        double gPot=1./25000.+wiper*wiper/(620000.+mkR);
+        double iz=(supply.p18-.65-12.)/4700.-12.*gPot;
+        double zener=12.+.05*std::log(std::max(1.e-6,iz)/.001);
+        double mkPot=zener*wiper;
+        if constexpr(Mismatch==3){
+            controls.tick(rel.voltage(),thr,mkPot,mkR,supply.p18,supply.n18);
+            sideEC=clamp(controls.sidePin(),cmin,cmax);
+            mainEC=clamp(controls.mainPin(),cmin,cmax);
+        }else{
+            const double ctrlTarget=clamp(cvDivider*(rel.voltage()-100000./360000.*thW)+.001153,cmin,cmax);
+            sideEC+=(ctrlTarget-sideEC)*dt/(dt+100.*100e-9);
+        }
         double pLoad=.012,nLoad=.012,drive=0,vcP=0,vcN=0;
+        if constexpr(Mismatch==3){
+            // Incremental load at actual control output and meter nodes.
+            for(double q:{controls.mainCurrent(),controls.sideCurrent(),controls.meterCurrent()}){
+                pLoad+=std::max(0.,q);nLoad+=std::max(0.,-q);
+            }
+        }
         for(int j=0;j<2;++j){
             auto& s=c[j];
             // Johnson/amp input voltage equivalent referred to the physical
@@ -496,15 +515,19 @@ template<int Mode,int Mismatch=0> class Engine{
             double iD=(v2-s.d.vin)/94000.;
             double d=s.d.step(iD+(p.noise && Mismatch==3?s.rng.sample()*nvdIn:0.),sideEC,dt,supply.p15,supply.n15,s.t5.vn)+(p.noise?vcaNoise(j+2,sideEC)*s.rng.sample():0.);
             LoadPort load5{};
-            if constexpr(Mismatch==3)load5=s.dCouple.receivingLoad(0.,10000.,dt);
+            if constexpr(Mismatch==3)load5=s.dCouple.receivingLoad(s.detector.inputOffset,10000.,dt);
             double v5=s.t5.step(d+(p.noise?s.rng.sample()*nv5:0.),dt,supply.p18,supply.n18,hum5,0.,load5);
-            double rectV=s.dCouple.current(v5,10000.,dt)*10000.;
-            // Precision full-wave rectifier, limited by TL081 closed-loop
-            // bandwidth and slew; algebraic D2/D3 switching approximation.
-            double rect=std::abs(rectV);
-            double pole=1./(2*3.14159265358979323846*750000.);
-            s.drive=ratioDrive(s.rect.low(rect,dt,pole),ratio);
-            drive=std::max(drive,s.drive);
+            if constexpr(Mismatch==3){
+                double off=s.detector.inputOffset;
+                double rectV=s.dCouple.current(v5-off,10000.,dt)*10000.+off;
+                s.drive=s.detector.tick(rectV,ratio,supply.p18,supply.n18,dt);
+            }else{
+                double rectV=s.dCouple.current(v5,10000.,dt)*10000.;
+                double rect=std::abs(rectV);
+                double pole=1./(2*3.14159265358979323846*750000.);
+                s.drive=ratioDrive(s.rect.low(rect,dt,pole),ratio);
+                drive=std::max(drive,s.drive);
+            }
             // Main path VCA input coupling and finite input terminal voltage.
             double ia=s.aCouple.current(v2-s.a.vin,15000.,dt);
             double oa=s.a.step(ia+(p.noise && Mismatch==3?s.rng.sample()*nvaIn:0.),mainEC,dt,supply.p15,supply.n15,s.t3.vn)+(p.noise?vcaNoise(j,mainEC)*s.rng.sample():0.);
@@ -533,33 +556,44 @@ template<int Mode,int Mismatch=0> class Engine{
             groundI=(traceV[0]+traceV[1]+2*g)/load;
             l+=g*(10000./load)/peak;r+=g*(10000./load)/peak;
         }
-        // Linked precision diode bus, finite incremental diode conduction
-        // resistance at the actual charging current, and original timing R.
-        #ifdef E26_TEST_FIXED_CONTROL
-        if(p.holdControl)drive=0;
+        bool charging=!priming;
+#ifdef E26_TEST_FIXED_CONTROL
+        charging=charging&&!p.holdControl;
 #endif
-        if constexpr(Mismatch){if(priming)drive=0;}
-        auto port=rel.companion(dt,Mode==1);
-        double i=-port.e/(timing_shunt_ohms+port.z);
-        double freeV=port.e+port.z*i;
-        if(drive>freeV){
-            double rd=clamp(.045/std::max(1e-8,(drive-freeV)/attack),15.,10000.);
-            double ra=attack+rd,g=1./ra+1./timing_shunt_ohms;
-            i=(drive/ra-g*port.e)/(1+g*port.z);
+        double cv=0.;
+        if constexpr(Mismatch==3){
+            // Detector/timing section runs at 8x; solve both diode-link
+            // and dielectric companion systems at each true half step.
+            for(int sub=0;sub<2;++sub){
+                double h=dt*.5;
+                auto port=rel.companion(h,Mode==1);
+                double i=-port.e/(timing_shunt_ohms+port.z);
+                if(charging){
+                    auto bus=detectorBus(sub?c[0].drive:c[0].detector.midDriver,
+                         sub?c[1].drive:c[1].detector.midDriver,port,attack,controls.inputBias(rel.voltage()));
+                    i=bus.current;
+                    nLoad+=.5*std::max(0.,bus.diodeSum);
+                }
+                cv=rel.commit(i,h,Mode==1);
+            }
+        }else{
+            auto port=rel.companion(dt,Mode==1);
+            double i=-port.e/(timing_shunt_ohms+port.z);
+            if(charging){
+                double freeV=port.e+port.z*i;
+                if(drive>freeV){
+                    double rd=clamp(.045/std::max(1e-8,(drive-freeV)/attack),15.,10000.);
+                    double ra=attack+rd,g=1./ra+1./timing_shunt_ohms;
+                    i=(drive/ra-g*port.e)/(1+g*port.z);
+                }
+            }
+            cv=rel.commit(i,dt,Mode==1);
         }
-        double cv=clamp(rel.commit(i,dt,Mode==1),0.,14.);
-        // Actual R19/R25 unity, R20=620k, 12V pot. Load includes two
-        // rear cards' control-port resistances, not merely stereo cards.
-        double wiper=mk/15.,mkR=25000.*wiper*(1-wiper);
-        // D2 + R16 + D3 shunt (12 V at 1 mA). The nominal zener
-        // small-signal slope is estimated from the reference junction;
-        // evaluate the actual potentiometer and wiper loading.
-        double gPot=1./25000.+wiper*wiper/(620000.+mkR);
-        double iz=(supply.p18-.65-12.)/4700.-12.*gPot;
-        double zener=12.+.05*std::log(std::max(1.e-6,iz)/.001);
-        double mkPot=zener*wiper;
-        double target=clamp(cvDivider*(cv-100000.*mkPot/(620000.+mkR))-.000678,cmin,cmax);
-        mainEC+=(target-mainEC)*dt/(dt+100.*100e-9*(Mismatch==3?c12ControlScale:1.));
+        cv=clamp(cv,0.,14.);
+        if constexpr(Mismatch!=3){
+            double target=clamp(cvDivider*(cv-100000.*mkPot/(620000.+mkR))-.000678,cmin,cmax);
+            mainEC+=(target-mainEC)*dt/(dt+100.*100e-9);
+        }
         gr=cv*cvDivider*20.;
         if constexpr(Mismatch==3)supply.step(dt,pLoad,nLoad,p.noise,vcP,vcN);else supply.step(dt,pLoad,nLoad,p.noise);
     }
@@ -574,7 +608,7 @@ public:
             a.aCouple.c*=c9Scale[j];a.dCouple.c*=c18Scale[j];
             a.t2.cf*=c7Scale[j];a.t3.cf*=c10Scale[j];a.t4.cf*=c15Scale[j];a.t5.cf*=c17Scale[j];
             a.in.configure(0,dt);a.aCouple.configure(0,dt);
-            a.dCouple.configure(1,dt);a.out.configure(0,dt);}}c[1].rng.state=0x98f172b1;rel=ReleaseNetwork(4);if constexpr(Mismatch==3)rel.configure(dt,4);last=4;supply={};
+            a.dCouple.configure(1,dt);a.out.configure(0,dt);a.detector.setup(dt);}}c[1].rng.state=0x98f172b1;rel=ReleaseNetwork(4);if constexpr(Mismatch==3)rel.configure(dt*.5,4);last=4;supply={};if constexpr(Mismatch==3)controls.setup(dt);
         for(auto& f:up)f.setup();for(auto& f:down)f.setup();for(auto& f:up2)f.setup();for(auto& f:down2)f.setup();dry={};dryPos=0;
         nv2=std::hypot(johnson(30100,bw),4e-9*std::sqrt(bw))/30100;
         nv3=std::hypot(johnson(15000,bw)/15000,.6e-12*std::sqrt(bw));

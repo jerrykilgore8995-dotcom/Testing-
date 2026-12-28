@@ -33,10 +33,12 @@ jobs:
             foreach ($f in @("V06.md","V07.md","V08.md","V09.md","Vendor-models.md","vca_mismatch_1to3pct_manifest.csv","primary_ac_reference_v09.csv","primary_attack10_v09.csv","primary_attack4_v09.csv","primary_audio_v09.csv","primary_auto_v09.csv","primary_bench_v09.csv","primary_cap_impedance_v09.csv","primary_cap_parameters_v09.csv","primary_cap_reference_v09.csv","primary_cap_soakage_v09.csv","primary_components_v09.csv","primary_imd_comparison_v09.csv","primary_imd_stereo_v09.csv","primary_noise_v09.csv","primary_opamp_comparison_v09.csv","primary_opamp_runtime_v09.csv","primary_overload_comparison_v09.csv","primary_overload_v09.csv","primary_psrr_v09.csv","primary_rail_current_v09.csv","primary_ratio_v09.csv","primary_release10_v09.csv","primary_stress_v09.csv")) { Copy-Item "E26E27/documentation/$f" "$stage/$f" }
             Copy-Item "E26E27/documentation/V10.md" "$stage/V10.md"
             Copy-Item "E26E27/documentation/*_v10.csv" $stage
+            Copy-Item "E26E27/documentation/V11.md" "$stage/V11.md"
+            Copy-Item "E26E27/documentation/*_v11.csv" $stage
             Copy-Item build/_deps/juce-src/LICENSE.md "$stage/JUCE-LICENSE.md"
-            Compress-Archive -Path "$stage/*" -DestinationPath "release/E26-Lab-$v-v0.10-Windows-x64-VST3.zip"
+            Compress-Archive -Path "$stage/*" -DestinationPath "release/E26-Lab-$v-v0.11-Windows-x64-VST3.zip"
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: E26-Lab-v10-Windows-x64
+          name: E26-Lab-v11-Windows-x64
           path: release/*.zip
