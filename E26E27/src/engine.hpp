@@ -10,6 +10,8 @@
 #include "vca_mismatch_table.hpp"
 #include "vca_mismatch_1pct_table.hpp"
 #include "vca_mismatch_1to3pct_table.hpp"
+#include "vca_primary_noise_rails.hpp"
+#include "vca_primary_control.hpp"
 namespace e26e27 {
 inline double clamp(double x,double l,double h){return std::clamp(x,l,h);}
 inline double db(double x){return 20*std::log10(std::max(1e-12,x));}
@@ -146,6 +148,20 @@ template<int Mode,bool Side=false,int Mismatch=0> struct VCA {
     int unit=0;
     double vin=0,prev=0,prev2=0;
     double step(double current,double ec,double dt,double p15,double n15,double vo){
+        if constexpr(Mismatch==3){
+            // R13/R31 (909 ohms) driven from the 82E27 control output.
+            // The DC EC command already includes the nominal port divider.
+            // Signal-dependent port current produces local EC modulation;
+            // use the actual specimen current relative to zero input.
+            double u=clamp((current+.0012)/.0000375,0.,64.);
+            double v=clamp((ec+.75)/.25,0.,15.);
+            int i=std::min(int(u),63),j=std::min(int(v),14);
+            double f=u-i,g=v-j;
+            const auto& a=primaryControl[unit];
+            auto row=[&](int k){return cubic(a[k][std::max(0,i-1)],a[k][i],a[k][i+1],a[k][std::min(64,i+2)],f);};
+            double di=row(j)+(row(j+1)-row(j))*g;
+            ec+=di*(909.*800./(909.+800.));
+        }
         Result q=table<Mode,Side,Mismatch>(clamp(current,-imax,imax),ec,unit);
         // Central differences from +/-0.1V SPICE supply sweep, 0..1V EC.
         // Small-signal rail coupling only; extrapolation beyond normal rails
@@ -165,6 +181,22 @@ template<int Mode,bool Side=false,int Mismatch=0> struct VCA {
         double fi=ui-ii,fe=ue-ee;
         const auto &g=Mismatch==3?voMismatch1to3Pct[unit]:Mismatch==2?voMismatch1Pct[unit]:Mismatch==1?voMismatch[unit]:(Side?vo_side:vo_main);
         auto deriv=[&](int k){double a=g[ee][ii][k]+fi*(g[ee][ii+1][k]-g[ee][ii][k]);double b=g[ee+1][ii][k]+fi*(g[ee+1][ii+1][k]-g[ee+1][ii][k]);return a+fe*(b-a);};
+        if constexpr(Mismatch==3){
+            // Replace nominal rail factors with local derivatives of this specimen.
+            // Stay within the characterized operating region during hard overload:
+            // the extreme DC grid can jump between transistor saturation branches.
+            double ru=clamp(ui,2.,14.), re=clamp(ue,0.,15.);
+            int ri=std::min(int(ru),15),rj=std::min(int(re),14);
+            double rf=ru-ri,rg=re-rj;
+            auto rail=[&](int k){
+                const auto& t=primaryRails[unit];
+                double a=t[rj][ri][k]+rf*(t[rj][ri+1][k]-t[rj][ri][k]);
+                double b=t[rj+1][ri][k]+rf*(t[rj+1][ri+1][k]-t[rj+1][ri][k]);
+                return a+rg*(b-a);
+            };
+            vin=q.vin+rail(0)*dp+rail(2)*dn;
+            x=q.iout+rail(1)*dp+rail(3)*dn;
+        }
         double dv=clamp(vo,-.01,.01);
         vin+=deriv(0)*dv;
         x+=deriv(1)*dv;
@@ -248,7 +280,14 @@ template<int Mode,int Mismatch=0> class Engine{
     ReleaseNetwork rel{4};Supply supply{};
     int last=4;bool priming=false;
     double dt=1./88200.,gr=0,thr=0,mk=0,sideEC=0,mainEC=0,bw=44100.;
-    double nv2=0,nv3=0,nv4=0,nv5=0,nvca=0;
+    double nv2=0,nv3=0,nv4=0,nv5=0,nvca=0,nvaIn=0,nvdIn=0,sqrtBW=0;
+    double vcaNoise(int unit,double ec) const{
+        if constexpr(Mismatch==3){
+            double e=clamp((ec+.75)/.25,0.,15.);
+            int k=std::min(int(e),14);
+            return sqrtBW*(primaryNoise[unit][k]+(e-k)*(primaryNoise[unit][k+1]-primaryNoise[unit][k]));
+        }else return nvca;
+    }
     static constexpr double peak=8.7067;
     static constexpr double drive2=5000./5047.,drive4=15000./15047.;
     void tick(double& l,double& r,const Parameters& p){
@@ -261,7 +300,7 @@ template<int Mode,int Mismatch=0> class Engine{
         const double thW=-12.*(10000./17800.)*(thr/15.);
         const double ctrlTarget=clamp(cvDivider*(rel.voltage()-100000./360000.*thW)+.001153,cmin,cmax);
         sideEC+=(ctrlTarget-sideEC)*dt/(dt+100.*100e-9);
-        const double vcNoise=p.noise?nvca:0.;
+        
         double pLoad=.012,nLoad=.012,drive=0;
         for(int j=0;j<2;++j){
             auto& s=c[j];
@@ -283,7 +322,7 @@ template<int Mode,int Mismatch=0> class Engine{
             double i2=s.in.current(drive2*vInput-s.t2.vn,30100+47.*drive2,dt);
             double v2=s.t2.step(i2+noise*nv2,dt,supply.p18,supply.n18,hum);
             double iD=(v2-s.d.vin)/94000.;
-            double d=s.d.step(iD,sideEC,dt,supply.p15,supply.n15,s.t5.vn)+vcNoise*(p.noise?s.rng.sample():0.);
+            double d=s.d.step(iD+(p.noise && Mismatch==3?s.rng.sample()*nvdIn:0.),sideEC,dt,supply.p15,supply.n15,s.t5.vn)+(p.noise?vcaNoise(j+2,sideEC)*s.rng.sample():0.);
             double v5=s.t5.step(d+(p.noise?s.rng.sample()*nv5:0.),dt,supply.p18,supply.n18);
             double rectV=s.dCouple.current(v5,10000.,dt)*10000.;
             // Precision full-wave rectifier, limited by TL081 closed-loop
@@ -294,7 +333,7 @@ template<int Mode,int Mismatch=0> class Engine{
             drive=std::max(drive,s.drive);
             // Main path VCA input coupling and finite input terminal voltage.
             double ia=s.aCouple.current(v2-s.a.vin,15000.,dt);
-            double oa=s.a.step(ia,mainEC,dt,supply.p15,supply.n15,s.t3.vn)+vcNoise*(p.noise?s.rng.sample():0.);
+            double oa=s.a.step(ia+(p.noise && Mismatch==3?s.rng.sample()*nvaIn:0.),mainEC,dt,supply.p15,supply.n15,s.t3.vn)+(p.noise?vcaNoise(j,mainEC)*s.rng.sample():0.);
             double v3=s.t3.step(oa+(p.noise?s.rng.sample()*nv3:0.),dt,supply.p18,supply.n18);
             double i4=s.out.current(drive4*v3-s.t4.vn,30100+47.*drive4,dt);
             double v4=s.t4.step(i4+(p.noise?s.rng.sample()*nv4:0.),dt,supply.p18,supply.n18,hum);
@@ -343,6 +382,20 @@ public:
         nv3=std::hypot(johnson(15000,bw)/15000,.6e-12*std::sqrt(bw));
         nv4=nv2;nv5=johnson(33000,bw)/33000;
         nvca=3e-10*std::sqrt(bw/20000.);
+        if constexpr(Mismatch==3){
+            sqrtBW=std::sqrt(bw);
+            // Johnson noise from BOTH 30.1k feedback/input resistors and
+            // the 10k/10k noninverting divider, with noise gain = 2.
+            // 4 nV/sqrt(Hz), 0.6 pA/sqrt(Hz): NE5534 typical 1kHz.
+            constexpr double kt4=4*1.380649e-23*298.15,en=4e-9,in=.6e-12;
+            nv2=nv4=std::sqrt(bw*(kt4*2/30100.+4*(kt4*5000+en*en+in*in*5000*5000)/(30100.*30100.)+in*in));
+            nv3=std::sqrt(bw*(kt4/15000.+(kt4*470+en*en+in*in*470*470)/(15000.*15000.)+in*in));
+            // TL081 typical midband voltage noise 18 nV/sqrt(Hz);
+            // detector input JFET current noise is small relative to R32.
+            nv5=std::sqrt(bw*(kt4/33000.+(kt4*470+18e-9*18e-9)/(33000.*33000.)));
+            nvaIn=std::sqrt(bw*kt4/15000.);
+            nvdIn=std::sqrt(bw*kt4/94000.);
+        }
     }
     // Power-on DC settling outside the audio callback. Keep the timing
     // capacitor discharged while analog coupling nodes reach bias.
@@ -355,6 +408,17 @@ public:
         }
     }
     double reduction()const{return gr;}
+#ifdef E26_TEST_COMPONENTS
+    // Diagnostics, excluded from normal plugin builds.
+    std::array<double,10> componentVoltages() const{
+        const auto& s=c[0];
+        return {s.in.v,s.aCouple.v,s.dCouple.v,s.out.v,s.t2.y,s.t3.y,s.t4.y,s.t5.y,
+                rel.capacitor_voltage(0),last==4?rel.capacitor_voltage(1):0.};
+    }
+    void linearizeSignalCapsForTest(){
+        for(auto& ch:c){for(auto* cap:{&ch.in,&ch.aCouple,&ch.dCouple,&ch.out}){cap->a2=0;cap->a3=0;}}
+    }
+#endif
     void process(float& l,float& r,const Parameters& p){
         double a=l,b=r,dL=l,dR=r;
         dL=dry[0][dryPos];dR=dry[1][dryPos];dry[0][dryPos]=l;dry[1][dryPos]=r;

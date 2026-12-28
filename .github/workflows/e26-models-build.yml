@@ -30,11 +30,11 @@ jobs:
             Copy-Item $bundle.FullName $stage -Recurse
             Copy-Item "E26E27/about/$v.txt" "$stage/About Me.txt"
             Copy-Item bench-windows.csv "$stage/CPU benchmark.csv"
-            foreach ($f in @("V06.md","V07.md","Vendor-models.md","mismatch_test_1to3pct_v06.csv","vca_mismatch_1to3pct_manifest.csv","primary_audio_v07.csv","primary_extended_v07.csv","primary_stress_v07.csv","primary_ratio_v07.csv","primary_bench_v07.csv","primary_imd_v07.csv")) { Copy-Item "E26E27/documentation/$f" "$stage/$f" }
+            foreach ($f in @("V06.md","V07.md","V08.md","Vendor-models.md","vca_mismatch_1to3pct_manifest.csv","primary_attack10_v08.csv","primary_attack4_v08.csv","primary_audio_v08.csv","primary_auto_v08.csv","primary_bench_v08.csv","primary_components_v08.csv","primary_imd_comparison_v08.csv","primary_imd_stereo_v08.csv","primary_imd_v08.csv","primary_noise_v08.csv","primary_overload_comparison_v08.csv","primary_overload_v08.csv","primary_ratio_v08.csv","primary_release10_v08.csv","primary_stress_v08.csv")) { Copy-Item "E26E27/documentation/$f" "$stage/$f" }
             Copy-Item build/_deps/juce-src/LICENSE.md "$stage/JUCE-LICENSE.md"
-            Compress-Archive -Path "$stage/*" -DestinationPath "release/E26-Lab-$v-v0.7-Windows-x64-VST3.zip"
+            Compress-Archive -Path "$stage/*" -DestinationPath "release/E26-Lab-$v-v0.8-Windows-x64-VST3.zip"
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: E26-Lab-v07-Windows-x64
+          name: E26-Lab-v08-Windows-x64
           path: release/*.zip
