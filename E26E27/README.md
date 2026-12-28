@@ -1,5 +1,5 @@
-# E26/E27 circuit-derived stereo compressor v0.6
-Windows x64 VST3, five variants using the same nominal 82E26/82E27 topology:
+# E26/E27 circuit-derived stereo compressor v0.7
+Windows x64 VST3, six variants using the same nominal 82E26/82E27 topology:
 - Cubic: ngspice 202C nonlinear DC grid, bicubic interpolation, 2x audio oversampling, trapezoidal timing.
 - Linear: same grid, bilinear interpolation, 2x audio oversampling, backward Euler timing.
 - Precision: same nonlinear grid, bicubic interpolation, 4x cascaded oversampling, trapezoidal timing.
@@ -8,10 +8,12 @@ Windows x64 VST3, five variants using the same nominal 82E26/82E27 topology:
 
 - Variance1: same model with precisely 1% pair mismatch, same signs as Variance.
 
-New 1.5:1 position in all five variants uses switched 120k/27k R40/R41 in the E26 ratio network, not gain scaling. Original ratios retain their settings. See documentation/V06.md.
+- GoldCanPrimary: selected 4x model with independent 1–3% pair mismatch. See documentation/V07.md.
+
+New 1.5:1 position in all six variants uses switched 120k/27k R40/R41 in the E26 ratio network, not gain scaling. Original ratios retain their settings. See documentation/V06.md.
 
 This is a complete integrated compressor engine, NOT an experimentally verified
-90% reconstruction of the hardware. All five model signal AND detector
+90% reconstruction of the hardware. All six model signal AND detector
 VCAs, patch input/output stages, original ratio resistors, threshold and
 makeup controls, timing, control and rail loading, analog noise and hum.
 The optional console mix amplifier is a linear SPICE-derived equivalent

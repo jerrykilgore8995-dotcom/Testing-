@@ -13,19 +13,20 @@ p.add_argument('--ngspice',default='ngspice')
 p.add_argument('--vendor-models',type=Path,required=True)
 p.add_argument('--seed',type=int,default=20261228)
 p.add_argument('--fixed-percent',type=float,default=None)
+p.add_argument('--one-to-three',action='store_true')
 a=p.parse_args()
 e26=(root/'netlists/reference/e26.cir').read_text()
 nom=(root/'netlists/dbx202c.cir').read_text()
 rng=random.Random(a.seed)
 units=['audio_left','audio_right','sidechain_left','sidechain_right']
 manifest=[]
-suffix='_1pct' if a.fixed_percent==1 else ''
+suffix='_1to3pct' if a.one_to_three else '_1pct' if a.fixed_percent==1 else ''
 if a.fixed_percent not in (None,1):raise ValueError('Use omitted spread or --fixed-percent 1')
 netdir=root/'netlists'/('mismatch'+suffix);netdir.mkdir(exist_ok=True)
 for k,unit in enumerate(units):
     net=nom
     for pair in range(1,7):
-        random_spread=rng.uniform(.02,.05)
+        random_spread=rng.uniform(.01,.03) if a.one_to_three else rng.uniform(.02,.05)
         sign=rng.choice((-1,1))
         delta=(random_spread if a.fixed_percent is None else a.fixed_percent/100)*sign
         x,y=1+delta/2,1-delta/2
@@ -75,7 +76,7 @@ quit
 with ThreadPoolExecutor(max_workers=4) as pool: values=list(pool.map(solve,range(4)))
 with (root/f'src/vca_mismatch{suffix}_table.hpp').open('w') as f:
     f.write('// Fixed independent 202C specimens: transistor AREA mismatch; ngspice.\n#pragma once\nnamespace e26e27 {\n')
-    for i,(name,ny,nx) in enumerate([('vcaMismatch1PctTable' if suffix else 'vcaMismatchTable',76,129),('voMismatch1Pct' if suffix else 'voMismatch',16,17)]):
+    for i,(name,ny,nx) in enumerate([('vcaMismatch1to3PctTable' if a.one_to_three else 'vcaMismatch1PctTable' if suffix else 'vcaMismatchTable',76,129),('voMismatch1to3Pct' if a.one_to_three else 'voMismatch1Pct' if suffix else 'voMismatch',16,17)]):
         f.write(f'inline constexpr float {name}[4][{ny}][{nx}][2]={{\n')
         for k,v in enumerate(values):
             payload='{\n'+''.join(' {'+', '.join('{%.9ef,%.9ef}'%tuple(r) for r in row)+'},\n' for row in v[i])+'},\n'

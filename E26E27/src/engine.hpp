@@ -9,6 +9,7 @@
 #include "vca_output_load.hpp"
 #include "vca_mismatch_table.hpp"
 #include "vca_mismatch_1pct_table.hpp"
+#include "vca_mismatch_1to3pct_table.hpp"
 namespace e26e27 {
 inline double clamp(double x,double l,double h){return std::clamp(x,l,h);}
 inline double db(double x){return 20*std::log10(std::max(1e-12,x));}
@@ -25,7 +26,7 @@ Result table(double i,double ec,int unit=0){
     double v=clamp((ec-cmin)*(nc-1)/(cmax-cmin),0,nc-1.);
     int a=std::min(int(u),ni-2),b=std::min(int(v),nc-2);
     double fu=u-a,fv=v-b;
-    const auto& grid=Mismatch==2?vcaMismatch1PctTable[unit]:Mismatch==1?vcaMismatchTable[unit]:(Side?vcaSideTable:vcaTable);
+    const auto& grid=Mismatch==3?vcaMismatch1to3PctTable[unit]:Mismatch==2?vcaMismatch1PctTable[unit]:Mismatch==1?vcaMismatchTable[unit]:(Side?vcaSideTable:vcaTable);
     auto get=[&](int y,int x,int k){return double(grid[std::clamp(y,0,nc-1)][std::clamp(x,0,ni-1)][k]);};
     auto interp=[&](int k){
         if constexpr(Mode!=1){
@@ -162,7 +163,7 @@ template<int Mode,bool Side=false,int Mismatch=0> struct VCA {
         double ui=clamp((current+.0012)/.00015,0.,16.),ue=clamp((ec+.75)/.25,0.,15.);
         int ii=std::min(int(ui),15),ee=std::min(int(ue),14);
         double fi=ui-ii,fe=ue-ee;
-        const auto &g=Mismatch==2?voMismatch1Pct[unit]:Mismatch==1?voMismatch[unit]:(Side?vo_side:vo_main);
+        const auto &g=Mismatch==3?voMismatch1to3Pct[unit]:Mismatch==2?voMismatch1Pct[unit]:Mismatch==1?voMismatch[unit]:(Side?vo_side:vo_main);
         auto deriv=[&](int k){double a=g[ee][ii][k]+fi*(g[ee][ii+1][k]-g[ee][ii][k]);double b=g[ee+1][ii][k]+fi*(g[ee+1][ii+1][k]-g[ee+1][ii][k]);return a+fe*(b-a);};
         double dv=clamp(vo,-.01,.01);
         vin+=deriv(0)*dv;

@@ -22,8 +22,8 @@ template<int V> void test(){
    }
    for(int j=0;j<2;j++){
      double fund=std::abs(h[j][1]),thd=0;for(int k=2;k<=std::min(20,(fs/2-1)/f);k++)thd+=std::norm(h[j][k]/fund);
-     std::cout<<(V==2?"variance_1pct":V==1?"variance_2to5pct":"matched")<<","<<f<<","<<dbu<<","<<compression<<","<<j<<","<<gr/N<<","<<db(fund*2/N/A)<<","<<db(std::abs(h[j][2])/fund)<<","<<db(std::abs(h[j][3])/fund)<<","<<100*std::sqrt(thd)<<","<<dc[j]/N*8.7067<<"\n";
+     std::cout<<(V==3?"variance_1to3pct":V==2?"variance_1pct":V==1?"variance_2to5pct":"matched")<<","<<f<<","<<dbu<<","<<compression<<","<<j<<","<<gr/N<<","<<db(fund*2/N/A)<<","<<db(std::abs(h[j][2])/fund)<<","<<db(std::abs(h[j][3])/fund)<<","<<100*std::sqrt(thd)<<","<<dc[j]/N*8.7067<<"\n";
    }
  }
 }
-int main(){std::cout<<"variant,hz,input_dbu,compression_enabled,channel,mean_meter_gr_db,fund_gain_db,K2_db_relative_fund,K3_db_relative_fund,thd_percent,dc_volts\n";test<0>();test<1>();test<2>();}
+int main(){std::cout<<"variant,hz,input_dbu,compression_enabled,channel,mean_meter_gr_db,fund_gain_db,K2_db_relative_fund,K3_db_relative_fund,thd_percent,dc_volts\n";test<3>();}
