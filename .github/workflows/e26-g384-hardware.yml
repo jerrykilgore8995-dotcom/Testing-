@@ -1,0 +1,104 @@
+name: E26 vs vintage SSL G384 - all 90 hardware settings
+on:
+  push:
+    branches: [e26-g384-hardware-validation]
+    paths: ['.github/workflows/e26-g384-hardware.yml','e26_audio_test/compare_g384.py']
+permissions:
+  contents: read
+jobs:
+  anchor:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    outputs:
+      threshold_raw: ${{ steps.calibrate.outputs.threshold_raw }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --disable-pip-version-check numpy==1.26.4 scipy==1.13.1 pedalboard==0.9.22 soundfile==0.12.1 pandas==2.2.3 pyarrow==19.0.1
+      - id: calibrate
+        name: Globally align threshold and compare 4:1 10ms 100ms
+        env:
+          PYTHONUNBUFFERED: '1'
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+        run: python e26_audio_test/compare_g384.py anchor
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g384-anchor
+          path: e26_audio_test/g384_results/*
+          retention-days: 14
+  matrix:
+    needs: anchor
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        ratio: [2, 4, 10]
+        attack: [0.1, 0.3, 1, 3, 10, 30]
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --disable-pip-version-check numpy==1.26.4 scipy==1.13.1 pedalboard==0.9.22 soundfile==0.12.1 pandas==2.2.3 pyarrow==19.0.1
+      - name: Compare all five release settings at one ratio and attack
+        env:
+          THRESHOLD_RAW: ${{ needs.anchor.outputs.threshold_raw }}
+          PYTHONUNBUFFERED: '1'
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+        run: python e26_audio_test/compare_g384.py matrix ${{ matrix.ratio }} ${{ matrix.attack }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g384-ratio-${{ matrix.ratio }}-attack-${{ matrix.attack }}
+          path: e26_audio_test/g384_results/*
+          retention-days: 14
+  report:
+    if: always()
+    needs: [anchor, matrix]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: g384-*
+          path: results
+          merge-multiple: false
+      - name: Aggregate every completed setting
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib,json,csv,statistics
+          files=pathlib.Path('results')
+          items={}
+          for p in files.rglob('p[0-9][0-9][0-9].json'):
+              j=json.loads(p.read_text());items[j['permutation_id']]=j
+          rows=[]
+          for k,j in sorted(items.items()):
+              s=j['signals']; ramp=s['ramp_1000Hz']; b=s['burst_1000Hz_1sec']
+              row={'id':k,'ratio':j['ratio'],'attack_ms':j['attack_ms'],'release':j['release'],'ramp_MAE_dB':ramp['active_error'].get('mae_db'),'burst_1s_MAE_dB':b['active_error'].get('mae_db'),'e26_ratio':ramp['plugin_curve']['effective_ratio_high_level'],'g384_ratio':ramp['hardware_curve']['effective_ratio_high_level'],'e26_threshold_0_5dB':ramp['plugin_curve']['onset_0_5db_at_peak_dbfs'],'g384_threshold_0_5dB':ramp['hardware_curve']['onset_0_5db_at_peak_dbfs']}
+              for q in ('attack_t50_ms','attack_t90_ms','release_t50_ms','release_t90_ms','peak_gr_db','gr_1s_after_db'):
+                  row['e26_'+q]=b['plugin_timing'].get(q);row['g384_'+q]=b['hardware_timing'].get(q)
+              rows.append(row);print(json.dumps(row))
+          print('COMPLETED',len(rows),'/ 90')
+          pathlib.Path('report').mkdir(exist_ok=True)
+          pathlib.Path('report/all_settings.json').write_text(json.dumps(items,indent=2))
+          if rows:
+              with open('report/all_settings.csv','w',newline='') as f:
+                  w=csv.DictWriter(f,fieldnames=rows[0]);w.writeheader();w.writerows(rows)
+          summary={'completed':len(rows),'expected':90,'missing':[f'p{i:03d}' for i in range(90) if f'p{i:03d}' not in items]}
+          for name in ('ramp_MAE_dB','burst_1s_MAE_dB'):
+              vals=[r[name] for r in rows if r[name] is not None]
+              if vals:summary[name]={'median':statistics.median(vals),'mean':statistics.mean(vals),'max':max(vals)}
+          pathlib.Path('report/summary.json').write_text(json.dumps(summary,indent=2));print(summary)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: g384-all-settings-report
+          path: report/*
+          retention-days: 14
