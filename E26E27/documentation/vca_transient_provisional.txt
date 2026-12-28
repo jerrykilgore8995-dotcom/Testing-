@@ -1,0 +1,5 @@
+provisional transient, 1 kHz 500uA peak, Ec=+0.5V, 176.4kHz
+steps: 706 max residual nA: 0.0066453720803981604
+fundamental gain dB: -9.962396017250898
+K2-K10 normalized to fundamental dB: [ -66.10010921  -68.87567337 -111.85111357  -96.90552779 -146.4633948
+ -119.0954069  -166.24585722 -139.13427402 -184.89113343]
