@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(E26E27Lab VERSION 0.12.0 LANGUAGES C CXX)
+project(E26E27Lab VERSION 0.13.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(FetchContent)
@@ -31,3 +31,9 @@ add_variant(E26GoldCanPrimary E6G3 "E26 Lab - Gold Can Primary 4x" 2 3)
 add_executable(E26Bench tests/bench.cpp)
 
 add_executable(E26PrimaryBench tests/primary_bench.cpp)
+
+# Native editor/control integration check; the exact production plugin's common code.
+juce_add_console_app(E26EditorCheck PRODUCT_NAME "E26 Editor Check")
+target_sources(E26EditorCheck PRIVATE tests/editor_check.cpp)
+target_compile_definitions(E26EditorCheck PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(E26EditorCheck PRIVATE E26GoldCanPrimary juce::juce_audio_utils juce::juce_recommended_config_flags)

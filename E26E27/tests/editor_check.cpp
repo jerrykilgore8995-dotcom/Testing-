@@ -1,0 +1,85 @@
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <iostream>
+#include <cstdlib>
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
+namespace {
+juce::Component* find(juce::Component& root,const juce::String& id){
+    if(root.getComponentID()==id)return &root;
+    for(auto* child:root.getChildren())if(auto* hit=find(*child,id))return hit;
+    return nullptr;
+}
+juce::RangedAudioParameter& parameter(juce::AudioProcessor& p,const juce::String& id){
+    for(auto* param:p.getParameters()){
+        if(auto* r=dynamic_cast<juce::RangedAudioParameter*>(param);r&&r->getParameterID()==id)return *r;
+    }
+    std::cerr<<"Missing parameter: "<<id<<'\n';std::abort();
+}
+double actual(juce::RangedAudioParameter& p){return p.convertFrom0to1(p.getValue());}
+void set(juce::RangedAudioParameter& p,float value){p.setValueNotifyingHost(p.convertTo0to1(value));}
+bool eq(double a,double b){return std::abs(a-b)<.001;}
+void require(bool pass,const char* what){if(!pass){std::cerr<<what<<'\n';std::exit(1);}}
+}
+int main(){
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    std::unique_ptr<juce::AudioProcessor> p(createPluginFilter());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(p->createEditor());
+    require(editor!=nullptr,"Missing editor");
+    auto& ratio=parameter(*p,"ratio");
+    auto* knob=dynamic_cast<juce::Slider*>(find(*editor,"ratio"));
+    require(knob!=nullptr,"Missing ratio control");
+    constexpr std::array<int,4> expected{3,0,1,2};
+    for(int i=0;i<4;++i){
+        knob->setValue(i,juce::sendNotificationSync);
+        require(eq(actual(ratio),expected[size_t(i)]),"Incorrect panel-to-host ratio map");
+    }
+    for(int i=0;i<4;++i){
+        set(ratio,float(expected[size_t(i)]));
+        require(eq(knob->getValue(),i),"Incorrect host-to-panel ratio map");
+    }
+    for(const auto* id:{"attack","release","threshold","makeup"}){
+        auto* slider=dynamic_cast<juce::Slider*>(find(*editor,id));
+        require(slider!=nullptr,"Missing physical rotary control");
+        auto& param=parameter(*p,id);
+        const auto range=param.getNormalisableRange();
+        slider->setValue(range.start,juce::sendNotificationSync);
+        require(eq(actual(param),range.start),"Rotary minimum not connected");
+        slider->setValue(range.end,juce::sendNotificationSync);
+        require(eq(actual(param),range.end),"Rotary maximum not connected");
+        for(float v=range.start;v<=range.end+.01f&&range.interval>=1.f;v+=range.interval){
+            set(param,v);require(eq(slider->getValue(),v),"Selector automation mismatch");
+        }
+        set(param,param.convertFrom0to1(param.getDefaultValue()));
+    }
+    auto* in=dynamic_cast<juce::Button*>(find(*editor,"in"));
+    require(in!=nullptr,"Missing IN button");
+    auto& bypass=parameter(*p,"bypass");
+    set(bypass,1);require(!in->getToggleState(),"IN not inverse of bypass");
+    set(bypass,0);require(in->getToggleState(),"IN not inverse of bypass");
+    in->setToggleState(false,juce::sendNotificationSync);require(eq(actual(bypass),1),"IN cannot turn compressor off");
+    in->setToggleState(true,juce::sendNotificationSync);require(eq(actual(bypass),0),"IN cannot turn compressor on");
+    for(const auto* id:{"noise","mix"}){
+        auto* toggle=dynamic_cast<juce::Button*>(find(*editor,id));
+        require(toggle!=nullptr,"Missing utility control");
+        auto& param=parameter(*p,id);
+        set(param,1);require(toggle->getToggleState(),"Utility automation not reflected");
+        set(param,0);require(!toggle->getToggleState(),"Utility automation not reflected");
+        toggle->setToggleState(true,juce::sendNotificationSync);require(eq(actual(param),1),"Utility control not connected");
+        set(param,param.convertFrom0to1(param.getDefaultValue()));
+    }
+    set(ratio,3);juce::MemoryBlock state;p->getStateInformation(state);
+    set(ratio,0);p->setStateInformation(state.getData(),int(state.getSize()));
+    require(eq(actual(ratio),3)&&eq(knob->getValue(),0),"Saved 1.5:1 state not recalled");
+    set(ratio,1);
+    // A real rendered JUCE editor, rather than a mock-up. No display or audio device required.
+    auto preview=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.0f);
+    require(preview.isValid(),"Could not render editor");
+    auto f=juce::File::getCurrentWorkingDirectory().getChildFile("editor-preview.png");
+    f.deleteFile();auto out=f.createOutputStream();require(out!=nullptr,"Could not open preview file");
+    juce::PNGImageFormat format;require(format.writeImageToStream(preview,*out),"Could not encode preview");
+    out->flush();
+    editor->setSize(588,914);require(editor->getWidth()==588&&editor->getHeight()==914,"Unable to resize");
+    auto resized=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.f);
+    require(resized.isValid(),"Scaled preview not renderable");
+    std::cout<<"PASS: ratio mapping, all rotary controls, IN inversion, utility options, state recall, editor rendering and resizing.\n";
+}

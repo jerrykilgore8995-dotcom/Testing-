@@ -12,11 +12,16 @@ jobs:
       - name: Configure
         run: cmake -S E26E27 -B build -G "Visual Studio 17 2022" -A x64
       - name: Build
-        run: cmake --build build --config Release --parallel 2 --target E26GoldCanPrimary_VST3 E26PrimaryBench
+        run: cmake --build build --config Release --parallel 2 --target E26GoldCanPrimary_VST3 E26PrimaryBench E26EditorCheck
       - name: Native CPU benchmark
         shell: pwsh
         run: |
           & ./build/Release/E26PrimaryBench.exe | Tee-Object -FilePath bench-windows.csv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Editor integration and rendered preview
+        shell: pwsh
+        run: |
+          & ./build/E26EditorCheck_artefacts/Release/E26EditorCheck.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package
         shell: pwsh
@@ -37,10 +42,16 @@ jobs:
             Copy-Item "E26E27/documentation/*_v11.csv" $stage
             Copy-Item "E26E27/documentation/V12.md" "$stage/V12.md"
             Copy-Item "E26E27/documentation/*_v12.csv" $stage
+            Copy-Item "E26E27/documentation/V13.md" "$stage/V13.md"
+            Copy-Item editor-preview.png "$stage/Editor preview.png"
             Copy-Item build/_deps/juce-src/LICENSE.md "$stage/JUCE-LICENSE.md"
-            Compress-Archive -Path "$stage/*" -DestinationPath "release/E26-Lab-$v-v0.12-Windows-x64-VST3.zip"
+            Compress-Archive -Path "$stage/*" -DestinationPath "release/E26-Lab-$v-v0.13-Windows-x64-VST3.zip"
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: E26-Lab-v12-Windows-x64
+          name: E26-Lab-v13-Windows-x64
           path: release/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: E26-Lab-v13-Editor-Preview
+          path: editor-preview.png

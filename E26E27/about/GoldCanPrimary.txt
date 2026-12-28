@@ -1,4 +1,4 @@
-E26 Lab - Gold Can Primary 4x, v0.12
+E26 Lab - Gold Can Primary 4x, v0.13
 Four independent 202C virtual units; random 1–3% BJT pair AREA mismatch,
 seed 20261228 (24 pair differences, 1.093–2.885%, mean 1.870%).
 4x bicubic SPICE terminal table interpolation, trapezoidal timing,
@@ -26,7 +26,10 @@ junction/diffusion charge and dynamic T6/T7 input loading. 7-point
 causal detector midpoint reconstruction only at 10:1. Original physical
 resistors and diode model values unchanged. 1.5:1 extension verified
 against independent two-rectifier fixed-stimulus equilibrium.
-Original rotary-control panel and gain-reduction meter.
+v0.13: native physical-console-style editor: original two-column hardware
+control layout, grey-white fluted knobs, printed scales, black GR meter,
+and illuminated IN switch. Dedicated utility strip retains noise and mix
+amp controls. No DSP, parameter schema or latency changes from v0.12.
 This is a reduced real-time circuit-derived engine, not transistor-per-
 sample emulation of every integrated circuit. Historical capacitor types,
 device trims, ground impedance and PSU noise are not physically measured.
