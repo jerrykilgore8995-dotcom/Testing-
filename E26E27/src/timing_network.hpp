@@ -9,9 +9,11 @@ inline constexpr std::array<double,4> release_ohms{100000,270000,560000,1200000}
 inline constexpr double timing_shunt_ohms=3300000; // R13; buffer input loading additional
 struct Branch {
     double r,c,v=0,ic=0;
+    double a2=0,a3=0;
+    double differential() const {return c*(1+2*a2*v+3*a3*v*v);}
     // Backward Euler at startup or a discontinuity, trapezoidal otherwise.
-    double impedance(double dt,bool be) const {return 1.0/(1.0/r+(be?1:2)*c/dt);}
-    double history(double dt,bool be) const {return impedance(dt,be)*((be?1:2)*c*v/dt+(be?0:ic));}
+    double impedance(double dt,bool be) const {return 1.0/(1.0/r+(be?1:2)*differential()/dt);}
+    double history(double dt,bool be) const {return impedance(dt,be)*((be?1:2)*differential()*v/dt+(be?0:ic));}
     void commit(double i,double dt,bool be) {
         const double next=history(dt,be)+impedance(dt,be)*i;
         ic=i-next/r; v=next;
@@ -25,7 +27,7 @@ public:
     // Fixed settings 0..3: .1/.3/.6/1.2; 4: Auto.
     explicit ReleaseNetwork(unsigned setting) {
         if(setting>4) throw std::out_of_range("release setting");
-        if(setting==4) {n=2;b[0]={91000,0.47e-6};b[1]={750000,6.8e-6};}
+        if(setting==4) {n=2;b[0]={91000,0.47e-6};b[1]={750000,6.8e-6};b[1].a2=1.2e-3;b[1].a3=1.75e-4;}
         else b[0]={release_ohms[setting],0.47e-6};
     }
     void initial(double v1,double v2=0) {b[0].v=v1;b[0].ic=-v1/b[0].r;if(n==2){b[1].v=v2;b[1].ic=-v2/b[1].r;}}

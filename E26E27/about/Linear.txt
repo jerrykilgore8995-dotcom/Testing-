@@ -1,21 +1,33 @@
-E26 Lab - Linear v0.2.0 EXPERIMENTAL | Windows x64 VST3
-Engine: same nonlinear 202C provisional transistor DC MNA-derived grid
-as Cubic, bilinear interpolation, implicit input port loading.
-Two detector substeps, backward-Euler release companion network.
-Audio at host rate, no lookahead, zero samples reported latency.
-82E26/27 audio and control stages PARTIAL.
+E26 Lab - Linear 2x | Windows x64 VST3
+Bilinear nonlinear terminal interpolation; backward Euler timing. 60 host samples latency (1.36ms at 44.1k).
 
-Status: NON-ACCEPTANCE PROTOTYPE. NO CLAIM OF 90% HARDWARE ACCURACY.
-Actual 202C internal topology: drawing 340140 rev 02. Six selected
-resistors and individual device models not verified. Device parameters
-are illustrative, not manufacturer models; static DC reduction omits
-internal junction capacitances, C1, dynamic memory and noise. No exact
-board-level op amp, balanced signal path, exact device-level rectifier or supply model yet.
-Reduced ideal rectifier, original ratio bias resistor branches and separate
-sidechain VCA feedback with provisional control-port loading; ideal diode link.
-Timing resistors/capacitors drawn from original E27. +18 dBu
-calibration assumes full scale sine. Makeup and attack/release labels
-are controls, not independently verified timings. Use for comparison
-only; final models require hardware/circuit reference validation.
-Install: copy the .vst3 bundle to C:\Program Files\Common Files\VST3.
-No SSL branding or proprietary UI reproduced.
+Full stereo E26/E27 circuit-derived compressor, NOT just a VCA.
+Original 202C module topology solved offline by ngspice 44.2: 129 input
+current x 76 control voltage samples; reduced AC terminal dynamics and
+supply sensitivity; finite input voltage, T2/T3/T4/T5 feedback resistance
+and capacitance, nonlinear dominant-pole opamp reduction, slew,
+rail/headroom, output resistance, output load; physical current-domain
+coupling capacitors, approximate ESR and voltage-dependent charge;
+separate detector VCA, precision rectifier/diode-link reduction, actual
+2/4/10 selector, attack/release/Auto network, threshold & makeup resistors,
+four module control loads, shared supply sag and finite PSRR, resistor /
+VCA noise. Noise is ON by default and can be turned off for measurements.
+Optional linear circuit-derived 82E26 mix amp, off by default: nominal
+patch-level insert calibration 0 dBFS = +18 dBu sine; 10k output load.
+Gain reduction meter, latency-aligned bypass, original timing selector labels.
+No arbitrary added "warmth" or output waveshaper. Hum/noise levels are
+estimates from model assumptions, not a measured E-console PSU profile.
+
+STATUS: integrated research build; NOT a verified 90% hardware match.
+202C matched-device parameters and selected resistor trims are provisional.
+NE5534/TL081 TI macro-model reference, LF351 approximated by TL081,
+CA324 by TI LM324 family macro. Runtime is reduced, not a full IC SPICE
+solve. Original capacitor types/ESR/THD not all verified; nonlinear charge
+coefficients use representative published measurement estimates.
+Mix amp reduction linear; individual console channels not modeled.
+Data: Reference comparison.csv (against provisional offline circuit)
+and Timing and noise tests.csv (model-only, includes input OS delay).
+CPU benchmark.csv is Windows CI CPU, not your Ryzen/DAW. No claim of
+Windows DAW validation or physical hardware null. Use only as research build.
+Installation: copy the .vst3 bundle into C:\Program Files\Common Files\VST3.
+Independent interface, no SSL branding. Version 0.3.0.

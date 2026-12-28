@@ -2,27 +2,29 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include "timing_network.hpp"
 #include "vca_table.hpp"
+#include "vca_side_table.hpp"
 namespace e26e27 {
 inline double clamp(double x,double l,double h){return std::clamp(x,l,h);}
 inline double db(double x){return 20*std::log10(std::max(1e-12,x));}
 inline double amp(double x){return std::exp(x*0.1151292546497022842);}
 inline double cubic(double a,double b,double c,double d,double t){return b+0.5*t*(c-a+t*(2*a-5*b+4*c-d+t*(3*(b-c)+d-a)));}
 // All modes use the same nominal, unverified circuit parameters and signal/control boundary.
-// 0: bicubic tabulated nonlinear transistor DC solve; 1: bilinear tabulation;
-// 2: ideal matched translinear exponential + nominal input impedance.
+// 0: bicubic tabulated nonlinear transistor DC solve at 2x;
+// 1: bilinear tabulation at 2x, BE timing; 2: bicubic at 4x.
 struct Result{double vin,iout;};
-template<int Mode>
+template<int Mode,bool Side=false>
 Result table(double i,double ec){
-    if constexpr (Mode==2) return {0.,i*amp(-20*ec)};
+    
     double u=clamp((i+imax)*(ni-1)/(2*imax),0,ni-1.);
     double v=clamp((ec-cmin)*(nc-1)/(cmax-cmin),0,nc-1.);
     int a=std::min(int(u),ni-2),b=std::min(int(v),nc-2);
     double fu=u-a,fv=v-b;
-    auto get=[&](int y,int x,int k){return double(vcaTable[std::clamp(y,0,nc-1)][std::clamp(x,0,ni-1)][k]);};
+    auto get=[&](int y,int x,int k){return double((Side?vcaSideTable:vcaTable)[std::clamp(y,0,nc-1)][std::clamp(x,0,ni-1)][k]);};
     auto interp=[&](int k){
-        if constexpr(Mode==0){
+        if constexpr(Mode!=1){
             auto row=[&](int y){return cubic(get(y,a-1,k),get(y,a,k),get(y,a+1,k),get(y,a+2,k),fu);};
             return cubic(row(b-1),row(b),row(b+1),row(b+2),fv);
         }else{
@@ -32,129 +34,302 @@ Result table(double i,double ec){
     };
     return {interp(0),interp(1)};
 }
-template<int Mode>
-double vca(double v,double ec,double rin,double rf){
-    // Feed resistor solved against computed finite input voltage, not a
-    // synthetic distortion curve. Fixed-point iteration bounded for realtime.
-    double i=clamp(v/rin,-imax,imax);
-    if constexpr(Mode!=2){
-        for(int k=0;k<4;++k){auto q=table<Mode>(i,ec);i=clamp((v-q.vin)/rin,-imax,imax);}
+
+// A bounded charge-domain capacitor pair. For the matched opposing 10uF
+// capacitors the quadratic coefficient cancels; the equivalent capacitance
+// is 5uF and cubic coefficient scales by 1/4. Dielectric parameters are
+// representative estimates, not measured SSL parts. No output waveshaper.
+struct Cap {
+    double c=1e-6, esr=0, a2=0, a3=0, v=0, ic=0;
+    double charge(double w) const {return c*w*(1+w*(a2+a3*w));}
+    double dc(double w) const {return c*(1+2*a2*w+3*a3*w*w);}
+    double current(double source,double resistance,double dt){
+        double r=resistance+esr, k=2/dt, q0=charge(v), w=v;
+        // Fully implicit local companion; source and actual receiving
+        // impedance determine voltage-dependent charge and distortion.
+        for(int j=0;j<3;++j){
+            double d=(-(w-source)/r-k*(charge(w)-q0)+ic)/(1/r+k*dc(w));
+            w+=d;if(std::abs(d)<1e-12)break;
+        }
+        ic=k*(charge(w)-q0)-ic;v=w;
+        return (source-w)/r;
     }
-    return table<Mode>(i,ec).iout*rf;
-}
+};
+
+// Dominant-pole reduction of the named opamp with feedback impedance,
+// finite output resistance, external load, input differential-pair
+// transconductance, slew and output swing/current limits. NE5534 values
+// from TI; the TL081 reduction uses period nominal data. This is not a
+// transistor-for-transistor model of the IC or calibrated THD.
+struct TIA {
+    double rf,cf,load,gbw,slew,ro,maxI,vt;
+    double u=0,fb=0,ic=0,vn=0,y=0;
+    double step(double i,double dt,double positiveRail,double negativeRail,double offset=0){
+        double gcap=2*cf/dt, g=1/rf+gcap, h=-gcap*fb-ic;
+        double w=(i-h)/g;
+        double pole=2*3.14159265358979323846*gbw/100000.;
+        double a=dt*pole*100000./(1+dt*pole), hist=u/(1+dt*pole);
+        double lo=negativeRail+2.7,hi=positiveRail-2.7;
+        double d=1+ro/load;
+        // Feedback/output equation solved using Newton on the differential
+        // pair law. Limit input argument to avoid exponential overflow.
+        double z=(hist+a*(offset-w)+ro*i)/(d+a);
+        for(int k=0;k<2;++k){
+            double t=(offset-z-w)/vt;
+            // tanh(t) Taylor near zero; exact outside the small-signal range.
+            double f=std::abs(t)<.1?t*(1-t*t/3):std::tanh(t);
+            double df=std::abs(t)<.1?1-t*t:1-f*f;
+            double delta=(hist+a*vt*f+ro*i-d*z)/(d+a*df);
+            z+=clamp(delta,-8.,8.);
+        }
+        double target=clamp(z*d-ro*i,lo,hi);
+        target=clamp(target,u-slew*dt,u+slew*dt);
+        y=clamp((target+ro*i)/d,lo,hi);
+        const double outI=(target-y)/ro;
+        if(std::abs(outI)>maxI)y=target-std::copysign(maxI*ro,outI);
+        u=target;vn=y+w;fb=w;ic=gcap*fb+h;
+        // prevent invalid state in a hard overload; summing node clamps
+        // at the input protection region (the reduced model omits diode current).
+        vn=clamp(vn,-2.,2.);
+        return y;
+    }
+};
+inline TIA ne5534(double rf,double cf,double load){return {rf,cf,load,10e6,6e6,50.,.038,.0514};}
+inline TIA tl081(double rf,double cf,double load){return {rf,cf,load,3e6,13e6,100.,.025,.20};}
 struct RC{
-    double z=0, prev=0;
+    double z=0,prev=0;
     double low(double x,double dt,double tau){
         double a=dt/(2*tau+dt); z=(1-2*a)*z+a*(x+prev);prev=x;return z;
     }
-    double high(double x,double dt,double tau){return x-low(x,dt,tau);}
 };
-// 82E26 T6 precision full-wave rectifier and T7 resistor/diode network.
-// Ideal opamps and constant diode drop: reduced circuit, not device-level.
-// R39=510k/R43=1.6M; R40=270k/R44=3.9M; R42=1.2M;
-// R41=68k, R45=620k (not 820k), R38=1M. 2/4/10 switch mapping
-// inferred from feedback slopes, pending wiring verification.
-inline double ratioDrive(double rectified,int ratio){
-    double current=rectified/20000.;
-    double b;
-    if(ratio==0){
-        b=-(current-12./3900000.)/(1./1000000.+1./270000.);
-        // For ratio contact 39, its diode to the R41/R45 branch conducts
-        // when the free lower branch voltage falls beneath -Vf.
-        constexpr double vf=.65;
-        double q=(b/68000.+12./620000.)/(1./68000.+1./620000.);
-        if(q<-vf){
-            // KCL at virtual summing node incl current through diode.
-            const double k0=-vf/68000.+(-vf-12.)/620000.;
-            b=-(current-12./3900000.-k0)/(1./1000000.+1./270000.+1./68000.);
-        }
-    }else if(ratio==1){
-        b=-(current-12./1600000.)/(1./1000000.+1./510000.);
-    }else{
-        b=-(current-12./1200000.)*1000000.;
+struct Random {
+    uint32_t state=0x12345678u;
+    double sample(){
+        state^=state<<13;state^=state>>17;state^=state<<5;
+        return (double(state)*2.3283064365386963e-10-.5)*3.4641016151377544;
     }
-    return clamp(-b,0.,14.); // TL081 output headroom, approximate
-}
-// Each control output drives two 909-ohm series resistors and nominal
-// 202C ~800 ohm terminal resistance through shared 100-ohm R51/R52.
-inline constexpr double cvDivider=800./(800.+909.+2.*100.);
-struct Parameters{
-    double threshold=-10.,makeup=0.;int ratio=1,attack=3,release=4;
-    bool bypass=false;
 };
-template<int Mode>
-class Engine{
-    ReleaseNetwork rel{4};
+struct Supply {
+    double phase=0,p18=17.88,n18=-17.88,p15=15.,n15=-15.,sine=0;
+    void step(double dt,double loadP,double loadN, bool noise){
+        phase+=dt*2*3.14159265358979323846*60.;
+        if(phase>6.283185307179586)phase-=6.283185307179586;
+        // Representative 1mV RMS upstream ripple, not a measured console PSU.
+        // Same rail state shared by detector/audio and both channels.
+        double ac=noise?.00141421356*std::sin(phase*2):0;
+        sine=noise?std::sin(phase):0;
+        double a=dt/(dt+100e-6);
+        p18+=a*(18.+ac-10.*loadP-p18);
+        n18+=a*(-18.-ac+10.*loadN-n18);
+        // Nominal regulator model: 0.1-ohm output resistance, 60dB ripple rejection.
+        p15=15.+(p18-17.88)*.001-.1*(loadP-.012);
+        n15=-15.+(n18+17.88)*.001+.1*(loadN-.012);
+    }
+};
+inline double johnson(double r,double bw){return std::sqrt(4*1.380649e-23*298.15*r*bw);}
+
+// Dynamic terminal solution derived from the 202C ngspice DC grid. The
+// small AC correction is the low-frequency Taylor reduction of the
+// separately solved small-signal reference (phase ~0.2 deg at 20k, unity).
+// No device substitution or empirical extra saturation applied here.
+template<int Mode,bool Side=false> struct VCA {
+    double vin=0,prev=0,prev2=0;
+    double step(double current,double ec,double dt,double p15,double n15){
+        Result q=table<Mode,Side>(clamp(current,-imax,imax),ec);
+        // Central differences from +/-0.1V SPICE supply sweep, 0..1V EC.
+        // Small-signal rail coupling only; extrapolation beyond normal rails
+        // is not supported. This produces signal dependent supply crosstalk.
+        double dp=p15-15.,dn=n15+15.;
+        vin=q.vin+.12216*dp+.01576*dn;
+        double sens=4e-7*std::exp(-1.18*std::max(0.,ec));
+        double x=q.iout*(1+(-.0002235+.000444*clamp(ec,0.,1.))*dp-.000035*dn)+sens*(dp+.112*dn);
+        double delay=(30e-9+40e-9*std::max(0.,ec))/dt;
+        double boost=(ec<0?1.6e-13:6.3e-14)/(dt*dt);
+        double out=x-delay*(x-prev)-boost*(x-2*prev+prev2);
+        prev2=prev;prev=x;
+        return out;
+    }
+};
+inline double ratioDrive(double rectified,int ratio,double supply=12.){
+    double current=rectified/20000.,b;
+    if(ratio==0){
+        b=-(current-supply/3900000.)/(1./1000000.+1./270000.);
+        // D7 nonlinear transition between ratio feedback branches.
+        double v0=(b/68000.+supply/620000.)/(1./68000.+1./620000.);
+        // Representative DSW junction at the actual branch current.
+        double vf=.45;
+        if(v0<-vf){
+            const double k0=-vf/68000.+(-vf-supply)/620000.;
+            b=-(current-supply/3900000.-k0)/(1./1000000.+1./270000.+1./68000.);
+        }
+    }else if(ratio==1)b=-(current-supply/1600000.)/(1./1000000.+1./510000.);
+    else b=-(current-supply/1200000.)*1000000.;
+    return clamp(-b,0.,14.);
+}
+inline constexpr double cvDivider=800./(800.+909.+4.*100.);
+struct Parameters{
+    double threshold=-26.,makeup=0.;int ratio=1,attack=3,release=4;
+    bool bypass=false,noise=true,mix=false;
+};
+
+// Windowed-sinc 2x half-band FIR. Both polyphase branches have unity
+// DC gain after upsampling; total group delay is 60 host samples.
+// Fixed coefficients and state, no allocations or lookahead.
+struct Halfband {
+    static constexpr int N=121;
+    std::array<double,N> h{},x{};
+    int pos=0;
+    void setup(){
+        double g=0;
+        for(int n=0;n<N;++n){int k=n-(N-1)/2;
+            double w=.42-.5*std::cos(2*3.141592653589793*n/(N-1))+.08*std::cos(4*3.141592653589793*n/(N-1));
+            h[n]=(k==0?.5:std::sin(3.14159265358979323846*k/2)/(3.14159265358979323846*k))*w;g+=h[n];
+        }
+        for(auto& v:h)v/=g;x={};pos=0;
+    }
+    double tick(double v){
+        x[pos]=v;double y=0;int j=pos;
+        // Every non-centre even coefficient is mathematically zero.
+        for(int k=1;k<N;k+=2){int l=j-k;if(l<0)l+=N;y+=h[k]*x[l];}
+        int l=j-(N-1)/2;if(l<0)l+=N;y+=h[(N-1)/2]*x[l];
+        if(++pos==N)pos=0;return y;
+    }
+};
+template<int Mode> class Engine{
+    struct Channel {
+        // Patch receiver and transmitter: matched reverse-series 10uF pair;
+        // actual 30.1k/33p feedback, 47-ohm driver and shunt termination.
+        Cap in{5e-6,1.6,0,4.4e-6},aCouple{2.2e-6,1.5,1.2e-4,1.75e-5},
+            dCouple{6.8e-6,1.2,1.2e-3,1.75e-4},out{5e-6,1.6,0,4.4e-6};
+        TIA t2=ne5534(30100,33e-12,1/(1./15000+1./94000)),
+            t3=ne5534(15000,22e-12,1/(1./15000+1./30100)),
+            t4=ne5534(30100,33e-12,10010),
+            t5=tl081(33000,22e-12,10000);
+        VCA<Mode> a;VCA<Mode,true> d;
+        RC rect{},mixLF{},mixHF{};
+        Random rng{};
+        double drive=0,phasePrev=0,phaseOut=0;
+    };
+    std::array<Channel,2> c{};
+    std::array<Halfband,2> up{},down{},up2{},down2{};
+    std::array<std::array<float,90>,2> dry{};
+    unsigned dryPos=0;
+    ReleaseNetwork rel{4};Supply supply{};
     int last=4;
-    double dt=1./44100., gr=0., mk=0., thr=-10., sideEC=0., mainEC=0.;
-    std::array<RC,2> patchIn{},audioIn{},audioOut{},detectorOut{},audioHF{},detectorHF{};
-    std::array<double,2> prev{};
+    double dt=1./88200.,gr=0,thr=0,mk=0,sideEC=0,mainEC=0,bw=44100.;
+    double nv2=0,nv3=0,nv4=0,nv5=0,nvca=0;
+    static constexpr double peak=8.7067;
+    static constexpr double drive2=5000./5047.,drive4=15000./15047.;
+    void tick(double& l,double& r,const Parameters& p){
+        const double x[2]={l*peak,r*peak};
+        const int ratio=std::clamp(p.ratio,0,2),rr=std::clamp(p.release,0,4);
+        const double attack=attack_ohms[std::clamp(p.attack,0,5)];
+        if(rr!=last){double s=rel.voltage();rel=ReleaseNetwork(rr);rel.initial(s);last=rr;}
+        mk+=(clamp(p.makeup,0.,15.)-mk)*std::min(1.,dt/.003);
+        thr+=(clamp(p.threshold+26.,-15.,15.)-thr)*std::min(1.,dt/.003);
+        const double thW=-12.*(10000./17800.)*(thr/15.);
+        const double ctrlTarget=clamp(cvDivider*(rel.voltage()-100000./360000.*thW)-.00125,cmin,cmax);
+        sideEC+=(ctrlTarget-sideEC)*dt/(dt+100.*100e-9);
+        const double vcNoise=p.noise?nvca:0.;
+        double pLoad=.012,nLoad=.012,drive=0;
+        for(int j=0;j<2;++j){
+            auto& s=c[j];
+            // Johnson/amp input voltage equivalent referred to the physical
+            // summing-current nodes; common rail ripple reaches the input
+            // through nominal finite PSRR. No arbitrary output noise mix.
+            double noise=p.noise?s.rng.sample():0.;
+            double hum=(supply.p18+supply.n18)*.0001+(p.noise?2e-6*supply.sine:0.);
+            double vInput=x[j];
+            // Optional 82E26 mix-amplifier boundary. Its normalized linear
+            // response from the separate transistor/NE5534 SPICE AC test
+            // is approximately HP 2.4Hz, LP 106kHz, gain 15849/16000.
+            // The mix bus source is an equivalent current; individual
+            // console channel modules and mix-bus wiring are not modeled.
+            if(p.mix){
+                double m=vInput-s.mixLF.low(vInput,dt,1/(2*3.141592653589793*2.4));
+                vInput=s.mixHF.low(m,dt,1/(2*3.141592653589793*106000.))*(15849./16000.);
+            }
+            double i2=s.in.current(drive2*vInput-s.t2.vn,30100+47.*drive2,dt);
+            double v2=s.t2.step(i2+noise*nv2,dt,supply.p18,supply.n18,hum);
+            double iD=(v2-s.d.vin)/94000.;
+            double d=s.d.step(iD,sideEC,dt,supply.p15,supply.n15)+vcNoise*(p.noise?s.rng.sample():0.);
+            double v5=s.t5.step(d+(p.noise?s.rng.sample()*nv5:0.),dt,supply.p18,supply.n18);
+            double rectV=s.dCouple.current(v5,10000.,dt)*10000.;
+            // Precision full-wave rectifier, limited by TL081 closed-loop
+            // bandwidth and slew; algebraic D2/D3 switching approximation.
+            double rect=std::abs(rectV);
+            double pole=1./(2*3.14159265358979323846*750000.);
+            s.drive=ratioDrive(s.rect.low(rect,dt,pole),ratio);
+            drive=std::max(drive,s.drive);
+            // Main path VCA input coupling and finite input terminal voltage.
+            double ia=s.aCouple.current(v2-s.a.vin,15000.,dt);
+            double oa=s.a.step(ia,mainEC,dt,supply.p15,supply.n15)+vcNoise*(p.noise?s.rng.sample():0.);
+            double v3=s.t3.step(oa+(p.noise?s.rng.sample()*nv3:0.),dt,supply.p18,supply.n18);
+            // Small residual phase of the loaded T3 + 202C reference
+            // after reducing the vendor macro. Fractional-delay allpass,
+            // fitted separately for the discrete timestep (no FR boost).
+            double frac=(Mode==2?.42e-6:.22e-6)/dt;
+            double ap=(1-frac)/(1+frac);
+            double corrected=ap*v3+s.phasePrev-ap*s.phaseOut;
+            s.phasePrev=v3;s.phaseOut=corrected;v3=corrected;
+            double i4=s.out.current(drive4*v3-s.t4.vn,30100+47.*drive4,dt);
+            double v4=s.t4.step(i4+(p.noise?s.rng.sample()*nv4:0.),dt,supply.p18,supply.n18,hum);
+            (j==0?l:r)=v4*(10000./10010.)/peak;
+            double loads[]={v2/13000.,v3/10000.,v4/10010.,v5/10000.};
+            for(double q:loads){pLoad+=std::max(0.,q);nLoad+=std::max(0.,-q);}
+        }
+        // Linked precision diode bus, finite incremental diode conduction
+        // resistance at the actual charging current, and original timing R.
+        auto port=rel.companion(dt,Mode==1);
+        double i=-port.e/(timing_shunt_ohms+port.z);
+        double freeV=port.e+port.z*i;
+        if(drive>freeV){
+            double rd=clamp(.045/std::max(1e-8,(drive-freeV)/attack),15.,10000.);
+            double ra=attack+rd,g=1./ra+1./timing_shunt_ohms;
+            i=(drive/ra-g*port.e)/(1+g*port.z);
+        }
+        double cv=clamp(rel.commit(i,dt,Mode==1),0.,14.);
+        // Actual R19/R25 unity, R20=620k, 12V pot. Load includes two
+        // rear cards' control-port resistances, not merely stereo cards.
+        double mkPot=12.*mk/15.,mkR=25000.*(mk/15.)*(1-mk/15.);
+        double target=clamp(cvDivider*(cv-100000.*mkPot/(620000.+mkR))+.00442,cmin,cmax);
+        mainEC+=(target-mainEC)*dt/(dt+100.*100e-9);
+        gr=cv*cvDivider*20.;
+        supply.step(dt,pLoad,nLoad,p.noise);
+    }
 public:
-    static constexpr int substeps=Mode==0?4:Mode==1?2:1;
+    static constexpr int substeps=Mode==2?4:2;
+    static constexpr int latencySamples(){return Mode==2?90:60;}
     void reset(double rate){
-        dt=1./(rate*substeps); rel=ReleaseNetwork(4);last=4;gr=mk=sideEC=mainEC=0.;thr=-10.;
-        patchIn={};audioIn={};audioOut={};detectorOut={};audioHF={};detectorHF={};prev={};
+        dt=1/(rate*substeps);bw=rate*substeps/2.;gr=thr=mk=mainEC=sideEC=0;
+        c={};c[1].rng.state=0x98f172b1;rel=ReleaseNetwork(4);last=4;supply={};
+        for(auto& f:up)f.setup();for(auto& f:down)f.setup();for(auto& f:up2)f.setup();for(auto& f:down2)f.setup();dry={};dryPos=0;
+        nv2=std::hypot(johnson(30100,bw),4e-9*std::sqrt(bw))/30100;
+        nv3=std::hypot(johnson(15000,bw)/15000,.6e-12*std::sqrt(bw));
+        nv4=nv2;nv5=johnson(33000,bw)/33000;
+        nvca=3e-10*std::sqrt(bw/20000.);
     }
     double reduction()const{return gr;}
     void process(float& l,float& r,const Parameters& p){
-        const int rr=std::clamp(p.release,0,4);
-        if(rr!=last){double state=rel.voltage();rel=ReleaseNetwork(rr);rel.initial(state);last=rr;}
-        double vv[2]={patchIn[0].high(l,dt*substeps,30100*5e-6),patchIn[1].high(r,dt*substeps,30100*5e-6)},out[2]{};
-        const int ratio=std::clamp(p.ratio,0,2);
-        const double ra=attack_ohms[std::clamp(p.attack,0,5)];
-        // Nominal convention: 0 dBFS = +18 dBu. Actual console source routing
-        // and detector summing/ratio bias need full 82E26 validation.
-        constexpr double peak=8.7067;
-        for(int j=0;j<substeps;++j){
-            double blend=(j+1.)/substeps;
-            mk+=(p.makeup-mk)*std::min(1.,dt/.003);
-            thr+=(p.threshold-thr)*std::min(1.,dt/.003);
-            double detector[2];
-            // E26 R11 and R30 series, J175 bypass shunt off.
-            // E27 T3 unity inverting feed from negative timing bus;
-            // threshold offset mapped to 4:1 nominal onset at b=0.
-            const double thresholdEC=db((peak*amp(thr)*33000./94000.)/(20000.*(12./1600000.)))/20.;
-            double cvTarget=clamp(rel.voltage()*cvDivider+thresholdEC,cmin,cmax);
-            // R52/C11 nominal shared output pole, loading included separately.
-            sideEC+=(cvTarget-sideEC)*dt/(dt+100.*100e-9);
-
-            for(int c=0;c<2;++c){
-                double x=(prev[c]+(vv[c]-prev[c])*blend)*peak;
-                double d=vca<Mode>(x,sideEC,94000,33000);
-                d=detectorHF[c].low(d,dt,33000*22e-12);
-                d=detectorOut[c].high(d,dt,10000*6.8e-6); // R34||R37
-                detector[c]=ratioDrive(std::abs(d),ratio);
-            }
-            // Ideal precision-diode OR: one-way charge via actual attack R,
-            // separate two diode inputs, release network with actual R13 load.
-            // Voltage is sign-inverted positive representation of negative SSL bus.
-            const double drive=std::max(detector[0],detector[1]);
-            const bool be=(Mode==1);
-            auto port=rel.companion(dt,be);
-            double current=-port.e/(timing_shunt_ohms+port.z);
-            double freeV=port.e+port.z*current;
-            if(drive>freeV){
-                const double g=1./ra+1./timing_shunt_ohms;
-                current=(drive/ra-g*port.e)/(1+g*port.z);
-            }
-            double cv=clamp(rel.commit(current,dt,be),0.,14.);
-            gr=cv*cvDivider*20.;
-            double target=clamp(cv*cvDivider-mk*.05,cmin,cmax);
-            mainEC+=(target-mainEC)*dt/(dt+100.*100e-9);
+        double a=l,b=r,dL=l,dR=r;
+        dL=dry[0][dryPos];dR=dry[1][dryPos];dry[0][dryPos]=l;dry[1][dryPos]=r;
+        if(++dryPos==latencySamples())dryPos=0;
+        for(int i=0;i<2;++i){
+            double aa=up[0].tick(i==0?2*l:0),bb=up[1].tick(i==0?2*r:0);
+            if constexpr(Mode==2){
+                double decA=0,decB=0;
+                for(int j=0;j<2;++j){
+                    double u=up2[0].tick(j==0?2*aa:0),v=up2[1].tick(j==0?2*bb:0);
+                    tick(u,v,p);
+                    double da=down2[0].tick(u),dbb=down2[1].tick(v);
+                    if(j==0){decA=da;decB=dbb;}
+                }
+                aa=decA;bb=decB;
+            }else tick(aa,bb,p);
+            double da=down[0].tick(aa),dbb=down[1].tick(bb);
+            if(i==0){a=da;b=dbb;}
         }
-        const double ec=mainEC;
-        const double audioDt=dt*substeps;
-        // Audio path evaluated at the host rate; detector substeps are NOT
-        // audio oversampling. This avoids interpolation/box-filter HF droop.
-        for(int c=0;c<2;++c){
-            double x=audioIn[c].high(vv[c]*peak,audioDt,15000*2.2e-6);
-            double y=vca<Mode>(x,ec,15000,15000);
-            y=audioHF[c].low(y,audioDt,15000*22e-12);
-            y=audioOut[c].high(y,audioDt,30100*5e-6); // C11/C12 series with R19
-            out[c]=y/peak;
-        }
-        prev={vv[0],vv[1]};
-        if(!p.bypass){l=float(out[0]);r=float(out[1]);}
+        l=float(p.bypass?dL:a);r=float(p.bypass?dR:b);
     }
 };
 }

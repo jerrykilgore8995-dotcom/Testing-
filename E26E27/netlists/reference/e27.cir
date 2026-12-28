@@ -1,0 +1,50 @@
+* 82E27 rev8, nominal stereo use of quad compressor. Rear channels'
+* control loading emulated at the same nominal VCA control-port resistance.
+* LF351 and CA324 proxy models are separate explicitly marked dependencies.
+.subckt E27MASTER LINK MAIN SIDE P18 N18 P12 N12 GND params:ATK=27000 REL=4 TH=0 MAKE=0
+RA LINK TIME {ATK}
+R13 TIME GND 3.3meg
+* actual auto series network and fixed release parallel branches
+RFR TIME GND {REL==0 ? 100k : REL==1 ? 270k : REL==2 ? 560k : REL==3 ? 1.2meg : 1e14}
+CFR TIME GND {REL==4 ? 1e-18 : .47u}
+RAR1 TIME AT {REL==4 ? 91k : 1e14}
+CAR1 TIME AT {REL==4 ? .47u : 1e-18}
+RAR2 AT GND {REL==4 ? 750k : 1e14}
+CAR2 AT GND {REL==4 ? 6.8u : 1e-18}
+XT1 TIME TN1 P18 N18 BUF TL081
+R14 BUF TN1 470k
+* meter equivalent load: 2k plus meter; exact movement unknown, use 1k.
+R15 BUF METER 2k
+RM METER GND 1k
+D13 METER GND DZ1V5
+* makeup pot supplied by 12V zener; pin 16 compressor on.
+R16 P18 Z12 4.7k
+DZ Z12 GND DZ12
+RMP1 Z12 MK {max(.01,25000*(1-MAKE/15))}
+RMP2 MK GND {max(.01,25000*MAKE/15)}
+R19 BUF TNMA 100k
+R20 MK TNMA 620k
+* unity master fader: return at zero after calibration
+R24 TNMA FADER 33.2k
+VFD FADER GND 0
+R25 MAO TNMA 100k
+XMA GND TNMA P18 N18 MAO LM324_PROXY
+R51 MAO MAIN 100
+C12 MAIN GND 100n
+* 10k threshold pot inferred from +/-15dB and actual 3.9k/360k/100k
+R17 P12 THHI 3.9k
+R18 THLO N12 3.9k
+RTH1 THHI THW {max(.01,10000*(.5+TH/30))}
+RTH2 THW THLO {max(.01,10000*(.5-TH/30))}
+R21 BUF TNSC 100k
+R22 THW TNSC 360k
+R27 SCO TNSC 100k
+XSC GND TNSC P18 N18 SCO TL081
+R52 SCO SIDE 100
+C11 SIDE GND 100n
+* two quiet rear card control-current loads, approx 800ohm terminal +909ohm series
+RREARM MAIN GND 854.5
+RREARS SIDE GND 854.5
+.ends E27MASTER
+.model DZ12 D(is=1n n=1.5 bv=12 ibv=1m rs=5 cjo=100p)
+.model DZ1V5 D(is=1n n=1.5 bv=1.5 ibv=1m rs=10)
