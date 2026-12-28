@@ -17,8 +17,8 @@ double threadMilliseconds(){
 #endif
 }
 template<int M,int V=0>
-void run(int n) {
-  Engine<M,V> e;e.reset(44100);Parameters p;p.threshold=-18;p.attack=3;p.release=4;e.prime(p);
+void run(int n,int ratio=1) {
+  Engine<M,V> e;e.reset(44100);Parameters p;p.threshold=-18;p.attack=3;p.release=4;p.ratio=ratio;e.prime(p);
   std::mt19937 rng(123);std::uniform_real_distribution<float> d(-.8f,.8f);
   double total=0.,worst=0.,acc=0.,cpuTotal=0.,cpuWorst=0.;std::vector<double> times;int misses=0;
   for(int b=0;b<600;++b){
@@ -30,6 +30,6 @@ void run(int n) {
     total+=ms;worst=std::max(worst,ms);times.push_back(ms);if(ms>1000.*n/44100.)++misses;
   }
   std::sort(times.begin(),times.end());
-  std::cout<<(V?2+V:M)<<","<<n<<","<<total/600<<","<<worst<<","<<times[593]<<","<<misses<<","<<e.reduction()<<","<<acc<<","<<cpuTotal/600<<","<<cpuWorst<<"\n";
+  std::cout<<(V?2+V:M)<<","<<ratio<<","<<n<<","<<total/600<<","<<worst<<","<<times[593]<<","<<misses<<","<<e.reduction()<<","<<acc<<","<<cpuTotal/600<<","<<cpuWorst<<"\n";
 }
-int main(){std::cout<<"engine,block,mean_ms,max_ms,p99_ms,deadline_misses_of_600,final_GR_db,checksum,mean_thread_CPU_ms,max_thread_CPU_ms\n";for(int n:{256,512}){run<2,3>(n);}}
+int main(){std::cout<<"engine,ratio_index,block,mean_ms,max_ms,p99_ms,deadline_misses_of_600,final_GR_db,checksum,mean_thread_CPU_ms,max_thread_CPU_ms\n";for(int r:{1,2})for(int n:{256,512}){run<2,3>(n,r);}}

@@ -647,6 +647,10 @@ public:
         return {s.in.v,s.aCouple.v,s.dCouple.v,s.out.v,s.t2.y,s.t3.y,s.t4.y,s.t5.y,
                 rel.capacitor_voltage(0),last==4?rel.capacitor_voltage(1):0.};
     }
+    std::array<double,6> detectorVoltagesForTest() const{
+        return {c[0].detector.rect,c[1].detector.rect,
+                c[0].drive,c[1].drive,rel.voltage(),sideEC};
+    }
     void linearizeSignalCapsForTest(){
         for(auto& ch:c){for(auto* cap:{&ch.in,&ch.aCouple,&ch.dCouple,&ch.out}){cap->a2=0;cap->a3=0;cap->ta=false;}}
     }

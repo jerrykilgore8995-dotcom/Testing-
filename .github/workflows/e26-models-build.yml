@@ -35,10 +35,12 @@ jobs:
             Copy-Item "E26E27/documentation/*_v10.csv" $stage
             Copy-Item "E26E27/documentation/V11.md" "$stage/V11.md"
             Copy-Item "E26E27/documentation/*_v11.csv" $stage
+            Copy-Item "E26E27/documentation/V12.md" "$stage/V12.md"
+            Copy-Item "E26E27/documentation/*_v12.csv" $stage
             Copy-Item build/_deps/juce-src/LICENSE.md "$stage/JUCE-LICENSE.md"
-            Compress-Archive -Path "$stage/*" -DestinationPath "release/E26-Lab-$v-v0.11-Windows-x64-VST3.zip"
+            Compress-Archive -Path "$stage/*" -DestinationPath "release/E26-Lab-$v-v0.12-Windows-x64-VST3.zip"
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: E26-Lab-v11-Windows-x64
+          name: E26-Lab-v12-Windows-x64
           path: release/*.zip

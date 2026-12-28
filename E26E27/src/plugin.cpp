@@ -166,7 +166,7 @@ public:
         g.setColour(juce::Colour(0xffede5d6));g.setFont(17.f);
         g.drawText(VCA_VARIANCE==3?"GOLD CAN  /  STEREO DYNAMICS":"STEREO DYNAMICS  /  LAB",24,53,440,22,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffa9b3b4));g.setFont(12.f);
-        g.drawText("Circuit Dynamics Lab  /  v0.11  /  "+juce::String(ENGINE_MODE==2?4:2)+"x",24,80,440,19,juce::Justification::centredLeft);
+        g.drawText("Circuit Dynamics Lab  /  v0.12  /  "+juce::String(ENGINE_MODE==2?4:2)+"x",24,80,440,19,juce::Justification::centredLeft);
         meter(g);
         g.setColour(juce::Colour(0xff141c21));g.fillRoundedRectangle(15,119,750,144,6);
         g.setColour(juce::Colour(0xffaaa69a));g.setFont(juce::Font(12.f,juce::Font::bold));
