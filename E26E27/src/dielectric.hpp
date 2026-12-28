@@ -4,6 +4,33 @@
 #include <complex>
 #include <algorithm>
 namespace e26e27 {
+// Representative MnO2 Ta charge + reverse-leakage law. The voltage is
+// across the actual dielectric, positive at the assumed anode. At high
+// bias the nonlinear charge correction is bounded and its curvature
+// decreases; no large high-K ceramic-style DC capacitance collapse.
+// Coefficients are provisional family estimates, not an AVX spice model.
+// The original v0.9 low-voltage charge slope/curvature is preserved.
+struct TantalumLaw {
+    static constexpr double a2=.0012,a3=.000175,vb2=9.;
+    static double q(double v) {
+        const double x=v*v, d=1+x/vb2;
+        return v+x*(a2+a3*v)/d;
+    }
+    static double dq(double v) {
+        const double x=v*v,d=1+x/vb2;
+        return 1+(2*a2*v+3*a3*x+a3*x*x/vb2)/(d*d);
+    }
+    // Additional reverse leakage: zero at forward bias; differentiable
+    // at zero, positive incremental conductance, bounded slope.
+    static double reverseI(double v) {
+        if(v>=0)return 0.;
+        double x=-v;return -2e-7*x*x/(x+.25);
+    }
+    static double reverseG(double v) {
+        if(v>=0)return 0.;
+        double x=-v,d=x+.25;return 2e-7*x*(x+.5)/(d*d);
+    }
+};
 // Passive Dow-style parallel relaxation cells. Parameters are representative
 // dielectric-family profiles, NOT measurements of the actual vintage parts.
 struct DielectricMemory {

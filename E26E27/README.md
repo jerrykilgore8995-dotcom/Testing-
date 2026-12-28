@@ -1,4 +1,4 @@
-# E26/E27 circuit-derived stereo compressor v0.9
+# E26/E27 circuit-derived stereo compressor v0.10
 Windows x64 VST3, six variants using the same nominal 82E26/82E27 topology:
 - Cubic: ngspice 202C nonlinear DC grid, bicubic interpolation, 2x audio oversampling, trapezoidal timing.
 - Linear: same grid, bilinear interpolation, 2x audio oversampling, backward Euler timing.
@@ -8,7 +8,7 @@ Windows x64 VST3, six variants using the same nominal 82E26/82E27 topology:
 
 - Variance1: same model with precisely 1% pair mismatch, same signs as Variance.
 
-- GoldCanPrimary: selected 4x model with independent 1–3% pair mismatch. See documentation/V09.md; v0.7 accepted decisions are in V07.md.
+- GoldCanPrimary: selected 4x model with independent 1–3% pair mismatch. See documentation/V10.md; v0.7 accepted decisions are in V07.md.
 
 New 1.5:1 position in all six variants uses switched 120k/27k R40/R41 in the E26 ratio network, not gain scaling. Original ratios retain their settings. See documentation/V06.md.
 
@@ -56,7 +56,7 @@ Real E-series reference measurements for full input/output transfer, phase,
 harmonics K2..K20 at many levels and GR settings, IMD, noise spectrum,
 exact unit's power rail noise and device matching, timing and ratio curves.
 The reduced op-amp and diode equations are not exact macro-model transient
-simulations and lack a calibrated IC distortion law. Cap nonlinear charge
+simulations and retain reduced input/rectifier stages; the primary audio/detector TIA differential law and output impedance are fitted at actual nominal loads. Cap nonlinear charge
 coefficients and leakage/ESR are representative estimates, not original
 part measurements; actual dielectric selection and tolerances remain unknown.
 No 90% hardware accuracy claim is established by comparison to a provisional

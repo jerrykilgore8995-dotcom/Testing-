@@ -5,6 +5,7 @@
 #include <cstdint>
 #include "timing_network.hpp"
 #include "dielectric.hpp"
+#include "specimen_caps.hpp"
 #include "vca_table.hpp"
 #include "vca_side_table.hpp"
 #include "vca_output_load.hpp"
@@ -48,13 +49,14 @@ Result table(double i,double ec,int unit=0){
 // capacitors the quadratic coefficient cancels; the equivalent capacitance
 // is 5uF and cubic coefficient scales by 1/4. Dielectric parameters are
 // representative estimates, not measured SSL parts. No output waveshaper.
+struct LoadPort {double g=-1.,h=0.;}; // current out of driver = g*V + h
 struct Cap {
     double c=1e-6, esr=0, a2=0, a3=0, v=0, ic=0;
     DielectricMemory da{};
-    bool physical=false;
+    bool physical=false,ta=false;
     double lossZ=0,lossG=0,lossV=0,lossI=0,lossR=0,lossTau=.001;
     void configure(int type,double dt){
-        physical=true;
+        physical=true;ta=type==1;
         // Series dispersive loss impedance R/(1+jw tau) alongside a
         // small high-frequency ESR and parallel dielectric relaxation.
         // Fit equivalent series capacitance at 120Hz and representative
@@ -62,22 +64,34 @@ struct Cap {
         double cn=c,w=2*3.141592653589793*120;
         lossTau=type==0?.001:.0005;
         da.configure(cn,type,dt);
-        auto z=1./(std::complex<double>(0,w*cn)+da.admittance(w));
+        auto z=1./(std::complex<double>(0,w*cn*(ta?TantalumLaw::dq(2.2):1.))+da.admittance(w));
         double x=w*lossTau,rt=.04/(w*cn),it=-1/(w*cn);
         double scale=(it+x*(rt-esr))/(z.imag()+x*z.real());
         c=cn/std::max(.5,std::min(2.,scale));
         da.configure(c,type,dt);
-        z=1./(std::complex<double>(0,w*c)+da.admittance(w));
+        z=1./(std::complex<double>(0,w*c*(ta?TantalumLaw::dq(2.2):1.))+da.admittance(w));
         lossR=std::max(0.,(rt-esr-z.real())*(1+x*x));
         lossZ=lossR/(1+2*lossTau/dt);
         lossG=(2*lossTau/dt-1)/(1+2*lossTau/dt);
     }
-    std::complex<double> impedance(double frequency) const {
+    std::complex<double> impedance(double frequency,double bias=0.) const {
         const std::complex<double> j(0,2*3.141592653589793*frequency);
-        return esr+lossR/(1.+j*lossTau)+1./(j*c+da.admittance(j.imag()));
+        return esr+lossR/(1.+j*lossTau)+1./(j*c*(ta?TantalumLaw::dq(bias):1.)+da.admittance(j.imag())+(ta?TantalumLaw::reverseG(bias):0.));
     }
-    double charge(double w) const {return c*w*(1+w*(a2+a3*w));}
-    double dc(double w) const {return c*(1+2*a2*w+3*a3*w*w);}
+    double charge(double w) const {return c*(ta?TantalumLaw::q(w):w*(1+w*(a2+a3*w)));}
+    double dc(double w) const {return c*(ta?TantalumLaw::dq(w):1+2*a2*w+3*a3*w*w);}
+    // Linearize this sample's exact implicit charge companion at its
+    // previous dielectric voltage. The sending opamp sees this physical
+    // admittance/history before solving its terminal. The nonlinear
+    // capacitor state itself is then updated by current() below.
+    LoadPort receivingLoad(double receivingVoltage,double resistance,double dt) const {
+        double r=resistance+esr,lossH=0,g=0,h=0;
+        if(physical){lossH=lossG*lossV+lossZ*lossI;r+=lossZ;g=da.conductance();h=da.history();}
+        double dv=2*dc(v)/dt,rg=ta?TantalumLaw::reverseG(v):0.,ri=ta?TantalumLaw::reverseI(v):0.;
+        double K=dv+g+rg,B=-(dv+rg)*v-ic-h+ri;
+        double inv=1/(1+r*K);
+        return {K*inv,(B-K*(receivingVoltage+lossH))*inv};
+    }
     double current(double source,double resistance,double dt){
         double r=resistance+esr, k=2/dt, q0=charge(v), w=v;
         // Series loss companion is solved together with the actual load,
@@ -89,7 +103,8 @@ struct Cap {
         // Fully implicit local companion; source and actual receiving
         // impedance determine voltage-dependent charge and distortion.
         for(int j=0;j<3;++j){
-            double d=(-(w-source)*invR-k*(charge(w)-q0)+ic-g*w+h)/(invR+k*dc(w)+g);
+            double rev=ta?TantalumLaw::reverseI(w):0.,revG=ta?TantalumLaw::reverseG(w):0.;
+            double d=(-(w-source)*invR-k*(charge(w)-q0)+ic-g*w+h-rev)/(invR+k*dc(w)+g+revG);
             w+=d;if(std::abs(d)<1e-12)break;
         }
         ic=k*(charge(w)-q0)-ic;v=w;
@@ -109,20 +124,50 @@ struct TIA {
     double u=0,fb=0,ic=0,vn=0,y=0;
     // Primary model: overload-state integration and vendor-macro output limits.
     double headroom=2.7; bool calibrated=false; int recovery=0;
-    double step(double i,double dt,double positiveRail,double negativeRail,double offset=0){
+    double openGain=100000.,prevDiff=0.,curvature=1.,jfLim=1.2016207;bool jfetInput=false;
+    double step(double i,double dt,double positiveRail,double negativeRail,double offset=0,double injected=0,LoadPort receiving={}){
         const double lim=std::min(positiveRail-headroom, -negativeRail-headroom);
         // Substep the exit from saturation only. At 44.1k/4x the 5.67us
         // internal step is comparable to the measured 4–8us recovery.
         // The feedback network sees its own local state at <=0.75us.
         if(calibrated && dt>0.75e-6 && std::abs(y)>.975*lim && std::abs(i*rf)<.96*lim){
             int n=std::min(16,int(std::ceil(dt/.75e-6)));
-            for(int k=0;k<n;++k)stepCore(i,dt/n,positiveRail,negativeRail,offset);
+            for(int k=0;k<n;++k)stepCore(i,dt/n,positiveRail,negativeRail,offset,injected,receiving);
             recovery=4;
             return y;
         }
-        return stepCore(i,dt,positiveRail,negativeRail,offset);
+        return stepCore(i,dt,positiveRail,negativeRail,offset,injected,receiving);
     }
-    double stepCore(double i,double dt,double positiveRail,double negativeRail,double offset){
+    double diffLaw(double e,double& slope) const {
+        if(calibrated&&jfetInput){
+            // TL081 vendor macro PJF pair, 195uA tail, beta=270.1uA/V^2.
+            const double lim=jfLim,cut=lim*.7071067811865475;
+            double x=std::clamp(e,-cut,cut),r=x/lim,z=r*r;
+            double k=std::sqrt(1-z);slope=std::abs(e)<cut?(1-2*z)/k:0.;
+            return x*k;
+        }
+        if(calibrated){
+            // NE5534 vendor emitter-degenerated differential pair; two
+            // 329ohm emitters, 133uA tail. Use normalized implicit
+            // input-voltage law e=2VT*atanh(d)+REE*Itail*d.
+            constexpr double V=.0514+.043757;
+            const double twoVT=.0514*curvature,re=V-twoVT;
+            double t=e/V;
+            if(std::abs(t)<.18){
+                const double k=twoVT/(3*V);
+                slope=1-3*k*t*t;return V*t*(1-k*t*t);
+            }
+            double x=std::clamp(std::tanh(t),-.99999999,.99999999);
+            for(int n=0;n<3;n++){
+                double g=twoVT/(1-x*x)+re;
+                x=std::clamp(x+(e-twoVT*std::atanh(x)-re*x)/g,-.99999999,.99999999);
+            }
+            slope=V/(twoVT/(1-x*x)+re);return V*x;
+        }
+        double t=e/vt, f=std::abs(t)<.1?t*(1-t*t/3):std::tanh(t);
+        slope=std::abs(t)<.1?1-t*t:1-f*f;return vt*f;
+    }
+    double stepCore(double i,double dt,double positiveRail,double negativeRail,double offset,double injected,LoadPort receiving){
         double lo=negativeRail+headroom,hi=positiveRail-headroom;
         // Trapezoidal integration rings when the feedback capacitor is
         // driven into saturation at a step much longer than Rf*Cf.
@@ -133,30 +178,34 @@ struct TIA {
         if(recovery>0)--recovery;
         double gcap=(be?1.:2.)*cf/dt, g=1/rf+gcap, h=-gcap*fb-(be?0:ic);
         double w=(i-h)/g;
-        double pole=2*3.14159265358979323846*gbw/100000.;
-        double a=dt*pole*100000./(1+dt*pole), hist=u/(1+dt*pole);
+        double pole=2*3.14159265358979323846*gbw/openGain;
+        // Trapezoidal dominant-pole integration preserves closed-loop Z
+        // phase. Backward Euler is retained in overload and legacy models.
+        double q=dt*pole*(calibrated&&!be?.5:1.);
+        double a=q*openGain/(1+q),hist=u/(1+q);
+        if(calibrated&&!be)hist=(1-q)*hist+a*prevDiff;
         
-        double d=1+ro/load;
+        double loadG=receiving.g>=0?receiving.g:1/load;
+        double d=1+ro*loadG;
+        double portI=i+injected-receiving.h;
         // Feedback/output equation solved using Newton on the differential
         // pair law. Limit input argument to avoid exponential overflow.
-        double z=(hist+a*(offset-w)+ro*i)/(d+a);
+        double z=(hist+a*(offset-w)+ro*portI)/(d+a);
         for(int k=0;k<2;++k){
-            double t=(offset-z-w)/vt;
-            // tanh(t) Taylor near zero; exact outside the small-signal range.
-            double f=std::abs(t)<.1?t*(1-t*t/3):std::tanh(t);
-            double df=std::abs(t)<.1?1-t*t:1-f*f;
-            double delta=(hist+a*vt*f+ro*i-d*z)/(d+a*df);
+            double derivative=0.;
+            double f=diffLaw(offset-z-w,derivative);
+            double delta=(hist+a*f+ro*portI-d*z)/(d+a*derivative);
             z+=clamp(delta,-8.,8.);
         }
-        double target=clamp(z*d-ro*i,lo,hi);
+        double target=clamp(z*d-ro*portI,lo,hi);
         target=clamp(target,u-slew*dt,u+slew*dt);
-        y=clamp((target+ro*i)/d,lo,hi);
+        y=clamp((target+ro*portI)/d,lo,hi);
         const double outI=(target-y)/ro;
         if(std::abs(outI)>maxI){
-            if(calibrated)y=clamp((std::copysign(maxI,outI)+i)*load,lo,hi);
+            if(calibrated)y=clamp((std::copysign(maxI,outI)+portI)/std::max(1e-12,loadG),lo,hi);
             else y=target-std::copysign(maxI*ro,outI);
         }
-        u=target;vn=y+w;fb=w;ic=gcap*fb+h;
+        u=target;double ignored;prevDiff=diffLaw(offset-y-w,ignored);vn=y+w;fb=w;ic=gcap*fb+h;
         // prevent invalid state in a hard overload; summing node clamps
         // at the input protection region (the reduced model omits diode current).
         vn=clamp(vn,-2.,2.);
@@ -169,8 +218,15 @@ inline void configurePrimaryTIA(TIA& t,bool fet=false){
     // Vendor macro diode clamp (2.7 / 2.2 V plus forward junction)
     // reference saturation at actual stage loads and +/-17.88V rails.
     // Account for internal output resistance/current when setting the limit.
-    t.headroom=fet?1.30:1.89;
-    t.calibrated=true;
+    t.headroom=fet?1.18:1.89;
+    t.calibrated=true;t.jfetInput=fet;
+    // Actual loaded macro fixture closed-loop Z, 20 Hz and 1 kHz.
+    // Effective differential-pair curvature fit to the vendor K3 at
+    // 5/10kHz, 8.707/13.798V peak at actual stage load; no output shaper.
+    // Ro1=50 (NE5534) and 150 (TL081) in named vendor macros.
+    if(fet){t.ro=150.;t.openGain=114320.;t.gbw=3.446e6;t.curvature=.9653;t.jfLim=1.2016207/std::sqrt(t.curvature);}
+    else if(t.rf<20000.){t.openGain=61550.;t.gbw=9.234e6;t.curvature=.7700;}
+    else{t.openGain=57350.;t.gbw=8.605e6;t.curvature=.6220;}
 }
 struct RC{
     double z=0,prev=0;
@@ -374,6 +430,7 @@ template<int Mode,int Mismatch=0> class Engine{
     unsigned dryPos=0;
     ReleaseNetwork rel{4};Supply supply{};
     int last=4;bool priming=false;
+    std::array<double,2> traceV{},tracePrev{};double groundI=0.;
     double dt=1./88200.,gr=0,thr=0,mk=0,sideEC=0,mainEC=0,bw=44100.;
     double nv2=0,nv3=0,nv4=0,nv5=0,nvca=0,nvaIn=0,nvdIn=0,sqrtBW=0;
     double vcaNoise(int unit,double ec) const{
@@ -389,12 +446,12 @@ template<int Mode,int Mismatch=0> class Engine{
         const double x[2]={l*peak,r*peak};
         const int ratio=std::clamp(p.ratio,0,3),rr=std::clamp(p.release,0,4);
         const double attack=attack_ohms[std::clamp(p.attack,0,5)];
-        if(rr!=last){double s=rel.voltage();rel=ReleaseNetwork(rr);if constexpr(Mismatch==3)rel.configure(dt);rel.initial(s);last=rr;}
+        if(rr!=last){double s=rel.voltage();rel=ReleaseNetwork(rr);if constexpr(Mismatch==3)rel.configure(dt,rr);rel.initial(s);last=rr;}
         mk+=(clamp(p.makeup,0.,15.)-mk)*std::min(1.,dt/.003);
         thr+=(clamp(p.threshold+26.,-15.,15.)-thr)*std::min(1.,dt/.003);
         const double thW=-12.*(10000./17800.)*(thr/15.);
         const double ctrlTarget=clamp(cvDivider*(rel.voltage()-100000./360000.*thW)+.001153,cmin,cmax);
-        sideEC+=(ctrlTarget-sideEC)*dt/(dt+100.*100e-9);
+        sideEC+=(ctrlTarget-sideEC)*dt/(dt+100.*100e-9*(Mismatch==3?c11ControlScale:1.));
         
         double pLoad=.012,nLoad=.012,drive=0,vcP=0,vcN=0;
         for(int j=0;j<2;++j){
@@ -426,10 +483,21 @@ template<int Mode,int Mismatch=0> class Engine{
                 vInput=s.mixHF.low(m,dt,1/(2*3.141592653589793*106000.))*(15849./16000.);
             }
             double i2=s.in.current(drive2*vInput-s.t2.vn,30100+47.*drive2,dt);
-            double v2=s.t2.step(i2+noise*nv2,dt,supply.p18,supply.n18,hum);
+            // Representative parasitic between other card post trace and T2 summing
+            // node. Coupling current follows the voltage difference/charge;
+            // a causal one-internal-step approximation of mutual C.
+            if constexpr(Mismatch==3)i2+=.015e-12*((traceV[1-j]-tracePrev[1-j]))/dt;
+            LoadPort load2{};
+            if constexpr(Mismatch==3){
+                load2=s.aCouple.receivingLoad(s.a.vin,15000.,dt);
+                load2.g+=1/94000.;load2.h-=s.d.vin/94000.;
+            }
+            double v2=s.t2.step(i2+noise*nv2,dt,supply.p18,supply.n18,hum,0.,load2);
             double iD=(v2-s.d.vin)/94000.;
             double d=s.d.step(iD+(p.noise && Mismatch==3?s.rng.sample()*nvdIn:0.),sideEC,dt,supply.p15,supply.n15,s.t5.vn)+(p.noise?vcaNoise(j+2,sideEC)*s.rng.sample():0.);
-            double v5=s.t5.step(d+(p.noise?s.rng.sample()*nv5:0.),dt,supply.p18,supply.n18,hum5);
+            LoadPort load5{};
+            if constexpr(Mismatch==3)load5=s.dCouple.receivingLoad(0.,10000.,dt);
+            double v5=s.t5.step(d+(p.noise?s.rng.sample()*nv5:0.),dt,supply.p18,supply.n18,hum5,0.,load5);
             double rectV=s.dCouple.current(v5,10000.,dt)*10000.;
             // Precision full-wave rectifier, limited by TL081 closed-loop
             // bandwidth and slew; algebraic D2/D3 switching approximation.
@@ -440,13 +508,30 @@ template<int Mode,int Mismatch=0> class Engine{
             // Main path VCA input coupling and finite input terminal voltage.
             double ia=s.aCouple.current(v2-s.a.vin,15000.,dt);
             double oa=s.a.step(ia+(p.noise && Mismatch==3?s.rng.sample()*nvaIn:0.),mainEC,dt,supply.p15,supply.n15,s.t3.vn)+(p.noise?vcaNoise(j,mainEC)*s.rng.sample():0.);
-            double v3=s.t3.step(oa+(p.noise?s.rng.sample()*nv3:0.),dt,supply.p18,supply.n18,hum3);
+            LoadPort load3{};
+            if constexpr(Mismatch==3){
+                load3=s.out.receivingLoad(s.t4.vn,30100+47.*drive4,dt);
+                load3.g=1./15047.+drive4*drive4*load3.g;
+                load3.h*=drive4;
+            }
+            double v3=s.t3.step(oa+(p.noise?s.rng.sample()*nv3:0.),dt,supply.p18,supply.n18,hum3,0.,load3);
             double i4=s.out.current(drive4*v3-s.t4.vn,30100+47.*drive4,dt);
             double v4=s.t4.step(i4+(p.noise?s.rng.sample()*nv4:0.),dt,supply.p18,supply.n18,hum);
             (j==0?l:r)=v4*(10000./10010.)/peak;
             double loads[]={v2/13000.,v3/10000.,v4/10010.,v5/10000.};
             for(double q:loads){pLoad+=std::max(0.,q);nLoad+=std::max(0.,-q);}
             if constexpr(Mismatch==3){vcP+=s.a.drawP+s.d.drawP;vcN+=s.a.drawN+s.d.drawN;}
+        }
+        if constexpr(Mismatch==3){
+            // Shared output return (estimated 20mOhm + 50nH, NOT measured
+            // SSL layout). Both actual 10k output loads participate in
+            // one implicit BE KCL solution, rather than adding a stereo mix.
+            tracePrev=traceV;traceV={c[0].t4.y,c[1].t4.y};
+            constexpr double load=10010.,R=.02,L=50e-9;
+            double z=R+L/dt;
+            double g=(-z*(traceV[0]+traceV[1])/load+L/dt*groundI)/(1+2*z/load);
+            groundI=(traceV[0]+traceV[1]+2*g)/load;
+            l+=g*(10000./load)/peak;r+=g*(10000./load)/peak;
         }
         // Linked precision diode bus, finite incremental diode conduction
         // resistance at the actual charging current, and original timing R.
@@ -474,7 +559,7 @@ template<int Mode,int Mismatch=0> class Engine{
         double zener=12.+.05*std::log(std::max(1.e-6,iz)/.001);
         double mkPot=zener*wiper;
         double target=clamp(cvDivider*(cv-100000.*mkPot/(620000.+mkR))-.000678,cmin,cmax);
-        mainEC+=(target-mainEC)*dt/(dt+100.*100e-9);
+        mainEC+=(target-mainEC)*dt/(dt+100.*100e-9*(Mismatch==3?c12ControlScale:1.));
         gr=cv*cvDivider*20.;
         if constexpr(Mismatch==3)supply.step(dt,pLoad,nLoad,p.noise,vcP,vcN);else supply.step(dt,pLoad,nLoad,p.noise);
     }
@@ -483,9 +568,13 @@ public:
     static constexpr int latencySamples(){return Mode==2?90:60;}
     void reset(double rate){
         dt=1/(rate*substeps);bw=rate*substeps/2.;gr=thr=mk=mainEC=sideEC=0;
-        c={};for(int j=0;j<2;++j){c[j].a.unit=j;c[j].d.unit=j+2;if constexpr(Mismatch==3){configurePrimaryTIA(c[j].t2);configurePrimaryTIA(c[j].t3);configurePrimaryTIA(c[j].t4);configurePrimaryTIA(c[j].t5,true);
-            c[j].in.configure(0,dt);c[j].aCouple.configure(0,dt);
-            c[j].dCouple.configure(1,dt);c[j].out.configure(0,dt);}}c[1].rng.state=0x98f172b1;rel=ReleaseNetwork(4);if constexpr(Mismatch==3)rel.configure(dt);last=4;supply={};
+        c={};traceV={};tracePrev={};groundI=0.;for(int j=0;j<2;++j){c[j].a.unit=j;c[j].d.unit=j+2;if constexpr(Mismatch==3){configurePrimaryTIA(c[j].t2);configurePrimaryTIA(c[j].t3);configurePrimaryTIA(c[j].t4);configurePrimaryTIA(c[j].t5,true);
+            auto& a=c[j];const auto ip=pairCharge(10e-6,inputPairScale[j],j?1:-1),op=pairCharge(10e-6,outputPairScale[j],j?-1:1);
+            a.in.c=ip.c;a.in.a2=ip.a2;a.in.a3=ip.a3;a.out.c=op.c;a.out.a2=op.a2;a.out.a3=op.a3;
+            a.aCouple.c*=c9Scale[j];a.dCouple.c*=c18Scale[j];
+            a.t2.cf*=c7Scale[j];a.t3.cf*=c10Scale[j];a.t4.cf*=c15Scale[j];a.t5.cf*=c17Scale[j];
+            a.in.configure(0,dt);a.aCouple.configure(0,dt);
+            a.dCouple.configure(1,dt);a.out.configure(0,dt);}}c[1].rng.state=0x98f172b1;rel=ReleaseNetwork(4);if constexpr(Mismatch==3)rel.configure(dt,4);last=4;supply={};
         for(auto& f:up)f.setup();for(auto& f:down)f.setup();for(auto& f:up2)f.setup();for(auto& f:down2)f.setup();dry={};dryPos=0;
         nv2=std::hypot(johnson(30100,bw),4e-9*std::sqrt(bw))/30100;
         nv3=std::hypot(johnson(15000,bw)/15000,.6e-12*std::sqrt(bw));
@@ -525,7 +614,7 @@ public:
                 rel.capacitor_voltage(0),last==4?rel.capacitor_voltage(1):0.};
     }
     void linearizeSignalCapsForTest(){
-        for(auto& ch:c){for(auto* cap:{&ch.in,&ch.aCouple,&ch.dCouple,&ch.out}){cap->a2=0;cap->a3=0;}}
+        for(auto& ch:c){for(auto* cap:{&ch.in,&ch.aCouple,&ch.dCouple,&ch.out}){cap->a2=0;cap->a3=0;cap->ta=false;}}
     }
 #endif
     void process(float& l,float& r,const Parameters& p){
