@@ -1,0 +1,29 @@
+name: E26 vs G384 - THD and noise floor
+on:
+  push:
+    branches: [e26-g384-hardware-validation]
+    paths: ['.github/workflows/e26-g384-noise.yml','e26_audio_test/compare_g384_noise.py']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --disable-pip-version-check numpy==1.26.4 scipy==1.13.1 pedalboard==0.9.22 soundfile==0.12.1
+      - name: Compare noise enabled and disabled at identical G384 input
+        env:
+          PYTHONUNBUFFERED: '1'
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+        run: python e26_audio_test/compare_g384_noise.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g384-noise-and-thdn
+          path: e26_audio_test/noise_results/*
+          retention-days: 14
