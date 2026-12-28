@@ -11,7 +11,7 @@ RAR1 TIME AT {REL==4 ? 91k : 1e14}
 CAR1 TIME AT {REL==4 ? .47u : 1e-18}
 RAR2 AT GND {REL==4 ? 750k : 1e14}
 CAR2 AT GND {REL==4 ? 6.8u : 1e-18}
-XT1 TIME TN1 P18 N18 BUF TL081
+XT1 TIME TN1 P18 N18 BUF LF351
 R14 BUF TN1 470k
 * meter equivalent load: 2k plus meter; exact movement unknown, use 1k.
 R15 BUF METER 2k
@@ -39,7 +39,7 @@ RTH2 THW THLO {max(.01,10000*(.5-TH/30))}
 R21 BUF TNSC 100k
 R22 THW TNSC 360k
 R27 SCO TNSC 100k
-XSC GND TNSC P18 N18 SCO TL081
+XSC GND TNSC P18 N18 SCO LF351
 R52 SCO SIDE 100
 C11 SIDE GND 100n
 * two quiet rear card control-current loads, approx 800ohm terminal +909ohm series

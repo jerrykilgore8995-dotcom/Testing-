@@ -1,0 +1,18 @@
+E26 Lab - Vendor 4x v0.4 — component-connected E-series experimental compressor
+Windows x64 VST3. 44.1kHz testing; intended for 256/512-sample operation.
+Engine: 4x oversampled bicubic two-terminal dbx 202C model, separately
+calibrated audio and detector, trapezoidal capacitor/timing network and
+finite-gain nonideal opamp reductions. This is a complete stereo compressor,
+not a VCA demo. Original, independent GUI. Fixed 90-host-sample latency
+(2.04ms at 44.1kHz); execution time is a separate benchmark.
+User-selected equivalents: BC550C/BC560C, THAT300/320/340 family noise-
+optimized models, InterFET J201, National 1N4148, LM324 for CA324, LF351.
+Vendor NE5534 and TL081 macro references; J175 vendor model. LM394 model
+partly estimated. Factory-selected resistors fitted, not known original
+values. Modeled regulator noise is representative; grounding, dielectric
+nonlinearity, and console-specific variation are not measured.
+Main gain calibration <=0.04dB at -20/0/+20dB; sidechain <=0.22dB.
+Main 100uA combined-current THD 0.020-0.030%; side 0.077-0.092%.
+Read Vendor-models.md and CSV tests. No claim of measured 90% match against
+original hardware. Neither simulated nor benchmarked behavior guarantees
+performance on every machine. Independent project, not affiliated with SSL.

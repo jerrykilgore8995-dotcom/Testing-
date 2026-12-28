@@ -24,4 +24,4 @@ template<int M>void tests(){
        int i=0;for(;i<441000;i++){float l=0,r=0;e.process(l,r,p);if(e.reduction()<gr0*.3678794412)break;}
        std::cout<<M<<",release_"<<rel<<"_37percent_ms,"<<i/fs*1000<<"\n";}
 }
-int main(){std::cout<<"engine,metric,value\n";tests<0>();tests<1>();tests<2>();}
+int main(){std::cout<<"engine,metric,value\n";tests<2>();}

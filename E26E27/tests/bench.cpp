@@ -18,4 +18,4 @@ void run(int n) {
   }
   std::cout<<M<<","<<n<<","<<total/600<<","<<worst<<","<<e.reduction()<<","<<acc<<"\n";
 }
-int main(){std::cout<<"engine,block,mean_ms,max_ms,final_GR_db,checksum\n";for(int n:{256,512}){run<0>(n);run<1>(n);run<2>(n);}}
+int main(){std::cout<<"engine,block,mean_ms,max_ms,final_GR_db,checksum\n";for(int n:{256,512}){run<2>(n);}}

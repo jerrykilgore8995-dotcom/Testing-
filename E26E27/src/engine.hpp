@@ -110,7 +110,8 @@ struct Random {
     }
 };
 struct Supply {
-    double phase=0,p18=17.88,n18=-17.88,p15=15.,n15=-15.,sine=0;
+    double phase=0,p18=17.88,n18=-17.88,p15=15.,n15=-15.,sine=0,negNoise=0;
+    Random pRng{0x98ad73a1u},nRng{0x73af981bu};
     void step(double dt,double loadP,double loadN, bool noise){
         phase+=dt*2*3.14159265358979323846*60.;
         if(phase>6.283185307179586)phase-=6.283185307179586;
@@ -121,9 +122,13 @@ struct Supply {
         double a=dt/(dt+100e-6);
         p18+=a*(18.+ac-10.*loadP-p18);
         n18+=a*(-18.-ac+10.*loadN-n18);
-        // Nominal regulator model: 0.1-ohm output resistance, 60dB ripple rejection.
-        p15=15.+(p18-17.88)*.001-.1*(loadP-.012);
-        n15=-15.+(n18+17.88)*.001+.1*(loadN-.012);
+        // Representative LM7815 / LM337 typical noise, separate shared rails.
+        // 90uV RMS over 100kHz positive; 0.003% (450uV at 15V)
+        // negative over 10Hz-10kHz. One-pole shaping, not measured spectra.
+        double b=1.-std::exp(-dt*2*3.141592653589793*6366.);
+        negNoise+=(noise?nRng.sample()*450e-6*std::sqrt((2-b)/b)-negNoise:-negNoise)*b;
+        p15=15.+(p18-17.88)*.001-.05*(loadP-.012)+(noise?pRng.sample()*90e-6*std::sqrt(std::min(.5/dt,100000.)/100000.):0.);
+        n15=-15.+(n18+17.88)*.001+.05*(loadN-.012)+negNoise;
     }
 };
 inline double johnson(double r,double bw){return std::sqrt(4*1.380649e-23*298.15*r*bw);}
@@ -140,11 +145,14 @@ template<int Mode,bool Side=false> struct VCA {
         // Small-signal rail coupling only; extrapolation beyond normal rails
         // is not supported. This produces signal dependent supply crosstalk.
         double dp=p15-15.,dn=n15+15.;
-        vin=q.vin+.12216*dp+.01576*dn;
-        double sens=4e-7*std::exp(-1.18*std::max(0.,ec));
-        double x=q.iout*(1+(-.0002235+.000444*clamp(ec,0.,1.))*dp-.000035*dn)+sens*(dp+.112*dn);
-        double delay=(30e-9+40e-9*std::max(0.,ec))/dt;
-        double boost=(ec<0?1.6e-13:6.3e-14)/(dt*dt);
+        double e=clamp(ec,0.,1.);
+        vin=q.vin+(Side?.0244397:.0244444)*dp+(Side?.0002598:.0002563)*dn;
+        double sens=(Side?5.18e-8:1.427e-8)*std::exp(-(Side?1.59:1.21)*std::max(0.,ec));
+        double x=q.iout*(1+(Side?(-.0001305+.0007622*e):(.00004056-.00008515*e))*dp
+               +(Side?(.000003674-.00001425*e):(.000001666+.000005794*e))*dn)
+               +sens*dp+(Side?3.4e-10:3.4e-11)*dn;
+        double delay=(Side?(2.47e-9+1.45e-9*std::max(0.,ec)*std::max(0.,ec)):(.72e-9+.30e-9*std::max(0.,ec)*std::max(0.,ec)))/dt;
+        double boost=(ec<0?1.98e-14:(Side?8.84e-15:9.69e-15)/(1+std::max(0.,ec)))/(dt*dt);
         double out=x-delay*(x-prev)-boost*(x-2*prev+prev2);
         prev2=prev;prev=x;
         return out;
@@ -228,7 +236,7 @@ template<int Mode> class Engine{
         mk+=(clamp(p.makeup,0.,15.)-mk)*std::min(1.,dt/.003);
         thr+=(clamp(p.threshold+26.,-15.,15.)-thr)*std::min(1.,dt/.003);
         const double thW=-12.*(10000./17800.)*(thr/15.);
-        const double ctrlTarget=clamp(cvDivider*(rel.voltage()-100000./360000.*thW)-.00125,cmin,cmax);
+        const double ctrlTarget=clamp(cvDivider*(rel.voltage()-100000./360000.*thW)+.001153,cmin,cmax);
         sideEC+=(ctrlTarget-sideEC)*dt/(dt+100.*100e-9);
         const double vcNoise=p.noise?nvca:0.;
         double pLoad=.012,nLoad=.012,drive=0;
@@ -268,7 +276,7 @@ template<int Mode> class Engine{
             // Small residual phase of the loaded T3 + 202C reference
             // after reducing the vendor macro. Fractional-delay allpass,
             // fitted separately for the discrete timestep (no FR boost).
-            double frac=(Mode==2?.42e-6:.22e-6)/dt;
+            double frac=0.; // vendor reference removes old residual phase correction
             double ap=(1-frac)/(1+frac);
             double corrected=ap*v3+s.phasePrev-ap*s.phaseOut;
             s.phasePrev=v3;s.phaseOut=corrected;v3=corrected;
@@ -292,7 +300,7 @@ template<int Mode> class Engine{
         // Actual R19/R25 unity, R20=620k, 12V pot. Load includes two
         // rear cards' control-port resistances, not merely stereo cards.
         double mkPot=12.*mk/15.,mkR=25000.*(mk/15.)*(1-mk/15.);
-        double target=clamp(cvDivider*(cv-100000.*mkPot/(620000.+mkR))+.00442,cmin,cmax);
+        double target=clamp(cvDivider*(cv-100000.*mkPot/(620000.+mkR))-.000678,cmin,cmax);
         mainEC+=(target-mainEC)*dt/(dt+100.*100e-9);
         gr=cv*cvDivider*20.;
         supply.step(dt,pLoad,nLoad,p.noise);

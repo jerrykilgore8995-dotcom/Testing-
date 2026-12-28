@@ -1,7 +1,7 @@
 name: E26 experimental Windows VST3
 on:
   push:
-    branches: [e26e27-lab]
+    branches: [e26e27-vendor]
   workflow_dispatch:
 jobs:
   build:
@@ -22,7 +22,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force release | Out-Null
-          foreach ($v in @("Cubic","Linear","Precision")) {
+          foreach ($v in @("Vendor")) {
             $bundle = Get-ChildItem "build/E26${v}_artefacts/Release/VST3" -Filter "*.vst3" | Select-Object -First 1
             if (-not $bundle) { throw "Missing VST3 bundle: $v" }
             $stage = "package/$v"
@@ -30,13 +30,13 @@ jobs:
             Copy-Item $bundle.FullName $stage -Recurse
             Copy-Item "E26E27/about/$v.txt" "$stage/About Me.txt"
             Copy-Item bench-windows.csv "$stage/CPU benchmark.csv"
-            Copy-Item "E26E27/documentation/reference_comparison.csv" "$stage/Reference comparison.csv"
-            Copy-Item "E26E27/documentation/reference_harmonics.csv" "$stage/Reference harmonics.csv"
-            Copy-Item "E26E27/documentation/extended_test_v03.csv" "$stage/Timing and noise tests.csv"
-            Copy-Item "E26E27/documentation/audio_test_v03.csv" "$stage/Frequency phase THD.csv"
-            Copy-Item "E26E27/documentation/ratio_test_v03.csv" "$stage/Ratio curves.csv"
+            Copy-Item "E26E27/documentation/reference_comparison_v04.csv" "$stage/Reference comparison.csv"
+            Copy-Item "E26E27/documentation/Vendor-models.md" "$stage/Vendor-models.md"
+            Copy-Item "E26E27/documentation/extended_test_v04.csv" "$stage/Timing and noise tests.csv"
+            Copy-Item "E26E27/documentation/audio_test_v04.csv" "$stage/Frequency phase THD.csv"
+            Copy-Item "E26E27/documentation/ratio_test_v04.csv" "$stage/Ratio curves.csv"
             Copy-Item build/_deps/juce-src/LICENSE.md "$stage/JUCE-LICENSE.md"
-            Compress-Archive -Path "$stage/*" -DestinationPath "release/E26-Lab-$v-v0.3-Windows-x64-VST3.zip"
+            Compress-Archive -Path "$stage/*" -DestinationPath "release/E26-Lab-$v-v0.4-Windows-x64-VST3.zip"
           }
       - uses: actions/upload-artifact@v4
         with:

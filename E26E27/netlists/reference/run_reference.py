@@ -2,7 +2,7 @@
 Requires ngspice with PSpice compatibility enabled in .spiceinit
 (set ngbehavior=ps) and manufacturer models obtained separately.
 NE5534.301: TI SLOJ049; TL081.301: TI SLOJ069;
-LM324.lib: TI LMX24_LM2902 from SGLM009D (CA324 family proxy).
+LM324_national.lib and LF351_national.lib: National Semiconductor historical library.
 No vendor model redistribution in this repository.
 """
 import argparse, subprocess
@@ -26,14 +26,15 @@ vendor=a.vendor_dir.resolve();ref=Path(__file__).resolve().parent;net=ref.parent
 ana='ac dec 50 10 1meg' if a.ac else f'tran 5u {a.duration} 0'
 s=f'''Full stereo 82E26/82E27 reference
 .include "{net/'dbx202c.cir'}"
-.include "{net/'PROVISIONAL-device-models.cir'}"
+.include "{vendor/'national_devices.cir'}"
 .include "{ref/'e26.cir'}"
 .include "{ref/'e27.cir'}"
 .include "{vendor/'NE5534.301'}"
 .include "{vendor/'TL081.301'}"
-.include "{vendor/'LM324.lib'}"
+.include "{vendor/'LM324_national.lib'}"
+.include "{vendor/'LF351_national.lib'}"
 .subckt LM324_PROXY P N VP VN OUT
-XU P N VP VN OUT LMX24_LM2902
+XU P N VP VN OUT LM324
 .ends
 V18 P18 0 18
 VN18 N18 0 -18

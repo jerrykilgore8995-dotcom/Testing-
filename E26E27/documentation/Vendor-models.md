@@ -1,0 +1,11 @@
+# v0.4 Vendor 4x: model provenance and limits
+- Audio and sidechain each use a separately trimmed component-connected 202C DC solve (ngspice 44.2), 129 current x 76 control-voltage samples, bicubic interpolation at 4x.
+- 142081 and 142091 use Philips-labelled BC550C and BC560C Gummel-Poon models from https://raw.githubusercontent.com/kicad-spice-library/KiCad-Spice-Library/master/Models/Transistor/BJT/BJT.lib (archive provenance; not original dbx).
+- 142151 and 142161 use QNPN_THAT_NS and QPNP_THAT_NS from THAT's 300-Series Macro 01, in https://thatcorp.com/wp-content/uploads/2020/11/THATMacroModels-Rev05.zip. THAT 340 combines the same transistor types. Not exact original die models. HF-optimized models are not used.
+- 142311 InterFET J201, CTC-023, https://interfet.com/wp-content/uploads/jfet-spice-modeling-ctc-023-interfet.pdf .
+- 140031 National 1N4148, LF351 and LM324 (CA324 equivalent) from historical National/AIM-SPICE archive at https://techlib.com/misc/spice.htm .
+- NE5534 and TL081 Texas Instruments vendor macros. LM394 uses measured published DC parameters with provisional capacitance/transit-time extrapolation. Input J175 model from InterFET CTC-023.
+- Unavailable dbx selected resistor values are fitted in the reference deck, not identified vintage values. At combined peak input/output current 100uA, main THD at +20/0/-20dB gain is 0.03049/0.02044/0.02443%; sidechain THD 0.09220/0.08796/0.07670%. Sidechain calibration is imperfect and is not forced to audio-VCA distortion limits.
+- Real-time engine is a reduction, not a full per-sample SPICE solve: charge-domain coupling caps, finite load and opamp nonlinear TIA, original timing networks, diode approximations, VCA dynamic terminal correction fitted from SPICE AC and rail sweeps. Actual dielectric nonlinearities and component aging are unknown.
+- Power rails use representative 7815 and LM337 noise magnitudes (90uV RMS across 100kHz; 450uV RMS across 10Hz-10kHz at 15V), modeled load and ripple with shared rails. Upstream ripple and grounding hum are assumptions, not measured console noise. On/off noise switch.
+- Hardware accuracy cannot be assigned a 90% score without measurements of a defined original E-series board and test conditions. Actual VST3 host scan and user CPU performance remain to be confirmed.

@@ -1,0 +1,15 @@
+engine,metric,value
+2,noise_RMS_dBFS,-121.663
+2,hum60_peak_dBFS,-146.214
+2,hum120_peak_dBFS,-169.301
+2,attack_0_63percent_ms,1.17914
+2,attack_1_63percent_ms,1.29252
+2,attack_2_63percent_ms,1.88209
+2,attack_3_63percent_ms,3.78685
+2,attack_4_63percent_ms,7.70975
+2,attack_5_63percent_ms,15.2834
+2,release_0_37percent_ms,46.5986
+2,release_1_37percent_ms,118.299
+2,release_2_37percent_ms,226.009
+2,release_3_37percent_ms,414.58
+2,release_4_37percent_ms,2710.75
