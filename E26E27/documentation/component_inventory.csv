@@ -1,0 +1,186 @@
+board,section,designator,type,value,status
+82E26,mix amplifier,R1,R,100k,readable nominal; verify against original
+82E26,mix amplifier,R2,R,2.43k,readable nominal; verify against original
+82E26,mix amplifier,R3,R,2.43k,readable nominal; verify against original
+82E26,mix amplifier,R4,R,30,readable nominal; verify against original
+82E26,mix amplifier,R5,R,30,readable nominal; verify against original
+82E26,mix amplifier,R24,R,1M,readable nominal; verify against original
+82E26,mix amplifier,R25,R,100k,readable nominal; verify against original
+82E26,mix amplifier,R26,R,1M,readable nominal; verify against original
+82E26,mix amplifier,R48,R,82,readable nominal; verify against original
+82E26,mix amplifier,R49?,R,47k (designator appears repeated),readable nominal; verify against original
+82E26,mix amplifier,R50,R,15k+1k selected,readable nominal; verify against original
+82E26,mix amplifier,R51,R,100,readable nominal; verify against original
+82E26,mix amplifier,R52,R,15k,readable nominal; verify against original
+82E26,mix amplifier,R53,R,15k,readable nominal; verify against original
+82E26,mix amplifier,R54,R,15k,readable nominal; verify against original
+82E26,mix amplifier,R55,R,100,readable nominal; verify against original
+82E26,mix amplifier,R56,R,10,readable nominal; verify against original
+82E26,mix amplifier,R57,R,47,readable nominal; verify against original
+82E26,mix amplifier,R58,R,100k,readable nominal; verify against original
+82E26,mix amplifier,C1,C,470u 16V,readable nominal; verify against original
+82E26,mix amplifier,C2,C,470u 16V,readable nominal; verify against original
+82E26,mix amplifier,C26,C,10u 35V,readable nominal; verify against original
+82E26,mix amplifier,C27,C,10u 35V,readable nominal; verify against original
+82E26,mix amplifier,C28,C,100p,readable nominal; verify against original
+82E26,mix amplifier,C29,C,10u 35V,readable nominal; verify against original
+82E26,mix amplifier,C30,C,10u 35V,readable nominal; verify against original
+82E26,mix amplifier,L1,L,220uH,readable nominal; verify against original
+82E26,mix amplifier,L2,L,22uH,readable nominal; verify against original
+82E26,mix amplifier,L3,L,22uH,readable nominal; verify against original
+82E26,mix amplifier,TR1,semiconductor,LM394H,readable nominal; verify against original
+82E26,mix amplifier,TR2,semiconductor,LM394H,readable nominal; verify against original
+82E26,mix amplifier,TR3,semiconductor,BC184 (verify suffix),readable nominal; verify against original
+82E26,mix amplifier,T1,semiconductor,NE5534,readable nominal; verify against original
+82E26,mix amplifier,T8,semiconductor,NE5534,readable nominal; verify against original
+82E26,mix amplifier,D8-D11,semiconductor,unmarked,readable nominal; verify against original
+82E26,patch receive and audio VCA,R7,R,30.1k,readable nominal; verify against original
+82E26,patch receive and audio VCA,R8,R,10k,readable nominal; verify against original
+82E26,patch receive and audio VCA,R9,R,10k,readable nominal; verify against original
+82E26,patch receive and audio VCA,R10,R,30.1k,readable nominal; verify against original
+82E26,patch receive and audio VCA,R11,R,47k,readable nominal; verify against original
+82E26,patch receive and audio VCA,R12,R,15k,readable nominal; verify against original
+82E26,patch receive and audio VCA,R13,R,909,readable nominal; verify against original
+82E26,patch receive and audio VCA,R14,R,1.5M,readable nominal; verify against original
+82E26,patch receive and audio VCA,R15,R,470,readable nominal; verify against original
+82E26,patch receive and audio VCA,R16,R,15k,readable nominal; verify against original
+82E26,patch receive and audio VCA,R17,R,10,readable nominal; verify against original
+82E26,patch receive and audio VCA,R18,R,15k,readable nominal; verify against original
+82E26,patch receive and audio VCA,R19,R,30.1k,readable nominal; verify against original
+82E26,patch receive and audio VCA,R20,R,10k,readable nominal; verify against original
+82E26,patch receive and audio VCA,R21,R,10k,readable nominal; verify against original
+82E26,patch receive and audio VCA,R22,R,30.1k,readable nominal; verify against original
+82E26,patch receive and audio VCA,R23,R,10,readable nominal; verify against original
+82E26,patch receive and audio VCA,R49?,R,47 (verify designator),readable nominal; verify against original
+82E26,patch receive and audio VCA,pin15 control feed,R,4.32k,readable nominal; verify against original
+82E26,patch receive and audio VCA,RV1,R,50k,readable nominal; verify against original
+82E26,patch receive and audio VCA,C3-C6,C,10u 35V each,readable nominal; verify against original
+82E26,patch receive and audio VCA,C7,C,33p,readable nominal; verify against original
+82E26,patch receive and audio VCA,C8,C,100p,readable nominal; verify against original
+82E26,patch receive and audio VCA,C9,C,2.2u,readable nominal; verify against original
+82E26,patch receive and audio VCA,C10,C,22p,readable nominal; verify against original
+82E26,patch receive and audio VCA,C11-C14,C,10u 35V each,readable nominal; verify against original
+82E26,patch receive and audio VCA,C15,C,33p,readable nominal; verify against original
+82E26,patch receive and audio VCA,C16,C,100p,readable nominal; verify against original
+82E26,patch receive and audio VCA,C22-C23,C,10u each,readable nominal; verify against original
+82E26,patch receive and audio VCA,T2,semiconductor,NE5534,readable nominal; verify against original
+82E26,patch receive and audio VCA,T3,semiconductor,NE5534,readable nominal; verify against original
+82E26,patch receive and audio VCA,T4,semiconductor,NE5534,readable nominal; verify against original
+82E26,patch receive and audio VCA,A1,semiconductor,dbx 202C (internal schematic needed),readable nominal; verify against original
+82E26,detector,R28,R,100k,readable nominal; verify against original
+82E26,detector,R29,R,100k,readable nominal; verify against original
+82E26,detector,R30,R,47k,readable nominal; verify against original
+82E26,detector,R31,R,909,readable nominal; verify against original
+82E26,detector,R32,R,33k,readable nominal; verify against original
+82E26,detector,R33,R,470,readable nominal; verify against original
+82E26,detector,R34,R,20k,readable nominal; verify against original
+82E26,detector,R35,R,20k,readable nominal; verify against original
+82E26,detector,R36,R,10k,readable nominal; verify against original
+82E26,detector,R37,R,20k,readable nominal; verify against original
+82E26,detector,R38,R,1M,readable nominal; verify against original
+82E26,detector,R39,R,510k,readable nominal; verify against original
+82E26,detector,R40,R,270k,readable nominal; verify against original
+82E26,detector,R41,R,68k,readable nominal; verify against original
+82E26,detector,R42,R,1.2M,readable nominal; verify against original
+82E26,detector,R43,R,1.6M,readable nominal; verify against original
+82E26,detector,R44,R,3.9M,readable nominal; verify against original
+82E26,detector,R45,R,820k,readable nominal; verify against original
+82E26,detector,C17,C,22p,readable nominal; verify against original
+82E26,detector,C18,C,6.8u 35V,readable nominal; verify against original
+82E26,detector,C24-C25,C,10u 35V each,readable nominal; verify against original
+82E26,detector,TR4,semiconductor,J175,readable nominal; verify against original
+82E26,detector,T5,semiconductor,TL081,readable nominal; verify against original
+82E26,detector,T6,semiconductor,TL081,readable nominal; verify against original
+82E26,detector,T7,semiconductor,TL081,readable nominal; verify against original
+82E26,detector,A2,semiconductor,dbx 202C (internal schematic needed),readable nominal; verify against original
+82E26,detector,D1-D7,semiconductor,unmarked (verify D7 designator),readable nominal; verify against original
+82E27,timing,R1,R,820,readable nominal; verify against original
+82E27,timing,R2,R,2.7k,readable nominal; verify against original
+82E27,timing,R3,R,8.2k,readable nominal; verify against original
+82E27,timing,R4,R,27k,readable nominal; verify against original
+82E27,timing,R5,R,82k,readable nominal; verify against original
+82E27,timing,R6,R,270k,readable nominal; verify against original
+82E27,timing,R7,R,91k,readable nominal; verify against original
+82E27,timing,R8,R,750k,readable nominal; verify against original
+82E27,timing,R9,R,1.2M,readable nominal; verify against original
+82E27,timing,R10,R,560k,readable nominal; verify against original
+82E27,timing,R11,R,270k,readable nominal; verify against original
+82E27,timing,R12,R,100k,readable nominal; verify against original
+82E27,timing,R13,R,3.3M,readable nominal; verify against original
+82E27,timing,R14,R,470k,readable nominal; verify against original
+82E27,timing,R15,R,2k,readable nominal; verify against original
+82E27,timing,C1,C,0.47u 35V,readable nominal; verify against original
+82E27,timing,C2,C,6.8u 35V,readable nominal; verify against original
+82E27,timing,C3-C6,C,0.47u 35V each,readable nominal; verify against original
+82E27,control,R16,R,4.7k,readable nominal; verify against original
+82E27,control,R17,R,3.9k,readable nominal; verify against original
+82E27,control,R18,R,3.9k,readable nominal; verify against original
+82E27,control,R19,R,100k,readable nominal; verify against original
+82E27,control,R20,R,620k,readable nominal; verify against original
+82E27,control,R21,R,100k,readable nominal; verify against original
+82E27,control,R22,R,360k,readable nominal; verify against original
+82E27,control,R23,R,100k,readable nominal; verify against original
+82E27,control,R24,R,33.2k,readable nominal; verify against original
+82E27,control,R25,R,100k,readable nominal; verify against original
+82E27,control,R27,R,100k,readable nominal; verify against original
+82E27,control,R51,R,100,readable nominal; verify against original
+82E27,control,R52,R,100,readable nominal; verify against original
+82E27,control,R53,R,10k,readable nominal; verify against original
+82E27,control,R54,R,10k,readable nominal; verify against original
+82E27,control,makeup pot,R,25k linear,readable nominal; verify against original
+82E27,control,threshold pot,R,value unresolved,readable nominal; verify against original
+82E27,control,C11,C,100n,readable nominal; verify against original
+82E27,control,C12,C,100n,readable nominal; verify against original
+82E27,control,C13,C,1u 50V,readable nominal; verify against original
+82E27,control,T1,semiconductor,LF351N,readable nominal; verify against original
+82E27,control,T2,semiconductor,CA324 quad,readable nominal; verify against original
+82E27,control,T3,semiconductor,LF351N,readable nominal; verify against original
+82E27,control,D3,semiconductor,12V zener,readable nominal; verify against original
+82E27,control,D13,semiconductor,1.5V zener,readable nominal; verify against original
+82E27,regulators,T9,semiconductor,79L12,readable nominal; verify against original
+82E27,regulators,T10,semiconductor,78L12,readable nominal; verify against original
+82E27,regulators,T11,semiconductor,LM337,readable nominal; verify against original
+82E27,regulators,T12,semiconductor,7815,readable nominal; verify against original
+82E27,regulators,T13,semiconductor,78L05,readable nominal; verify against original
+82E27,regulators,R46,R,10,readable nominal; verify against original
+82E27,regulators,R47,R,10,readable nominal; verify against original
+82E27,regulators,R59,R,909,readable nominal; verify against original
+82E27,regulators,R60,R,9.53k (verify scan),readable nominal; verify against original
+82E27,regulators,C9-C10,C,10u 25V each,readable nominal; verify against original
+82E27,regulators,C15,C,100n 25V,readable nominal; verify against original
+82E27,regulators,C16-C23,C,1.5u 35V each,readable nominal; verify against original
+82E27,regulators,C24-C25,C,1.5u 35V each,readable nominal; verify against original
+82E27,regulators,C26-C30,C,47u 35V each,readable nominal; verify against original
+82E27,autofade and fader,R28,R,10k,readable nominal; verify against original
+82E27,autofade and fader,R29,R,1k,readable nominal; verify against original
+82E27,autofade and fader,R30,R,10k,readable nominal; verify against original
+82E27,autofade and fader,R33,R,1k,readable nominal; verify against original
+82E27,autofade and fader,R34,R,4.7k,readable nominal; verify against original
+82E27,autofade and fader,R35,R,1.5k,readable nominal; verify against original
+82E27,autofade and fader,R36,R,240,readable nominal; verify against original
+82E27,autofade and fader,R38,R,3.9k,readable nominal; verify against original
+82E27,autofade and fader,R39,R,160k,readable nominal; verify against original
+82E27,autofade and fader,R40,R,10k,readable nominal; verify against original
+82E27,autofade and fader,R41,R,430k,readable nominal; verify against original
+82E27,autofade and fader,R42,R,270k,readable nominal; verify against original
+82E27,autofade and fader,R43,R,110k,readable nominal; verify against original
+82E27,autofade and fader,R44,R,130k,readable nominal; verify against original
+82E27,autofade and fader,R45,R,390k,readable nominal; verify against original
+82E27,autofade and fader,R48,R,47k,readable nominal; verify against original
+82E27,autofade and fader,R49,R,47k,readable nominal; verify against original
+82E27,autofade and fader,R50,R,10,readable nominal; verify against original
+82E27,autofade and fader,R55,R,47k,readable nominal; verify against original
+82E27,autofade and fader,R56,R,47k,readable nominal; verify against original
+82E27,autofade and fader,fade time pot,R,250k log,readable nominal; verify against original
+82E27,autofade and fader,offset trim,R,50k,readable nominal; verify against original
+82E27,autofade and fader,C7,C,100n,readable nominal; verify against original
+82E27,autofade and fader,C8,C,220u 25V,readable nominal; verify against original
+82E27,autofade and fader,T4,semiconductor,part unmarked,readable nominal; verify against original
+82E27,autofade and fader,T5,semiconductor,LF351N,readable nominal; verify against original
+82E27,autofade and fader,T6,semiconductor,LF351N,readable nominal; verify against original
+82E27,autofade and fader,T8,semiconductor,LF351N,readable nominal; verify against original
+82E27,autofade and fader,TR,semiconductor,BC212LB,readable nominal; verify against original
+82E27,autofade and fader,D5-D6,semiconductor,10V zener,readable nominal; verify against original
+82E27,autofade and fader,D9,semiconductor,10V zener,readable nominal; verify against original
+82E27,autofade and fader,D14,semiconductor,1.5V zener,readable nominal; verify against original
+82E27,autofade and fader,D15,semiconductor,AAZ17,readable nominal; verify against original

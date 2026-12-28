@@ -1,0 +1,15 @@
+Source: dbx drawing 340140-02, 202C internal, dated 30 September 1981.
+https://proaudiodesignforum.com/images/pdf/dBx_200_202_202C_2001_2000T_202XT_Schematics_Merged.pdf
+Page 12.
+17 semiconductor packages/functions: Q1 JFET, Q2/Q4 NPN, Q3/Q5 PNP,
+six transistor pairs QA1..QA6 (12 junction transistors), plus two diodes.
+Transcription not independently verified against a second drawing.
+Factory matching: 142161 PNP (QA1,3,6), 142151 NPN (QA2,4,5);
+drawings 380118/160024 and 380119/160023 respectively.
+Selected R1 R5 R6 R14 R18 R21: factory procedure 350040.
+No selected values or transistor model provenance yet. Default examples
+are non-authoritative starting values to allow solver development;
+no matching to actual module has been established. R12 connects lower
+translinear emitter node to VN, not the external current output.
+202C nominal external control sensitivity -50 mV/dB is independently
+documented in THAT DN127. Do not confuse with black-can 202 or 202X.

@@ -1,0 +1,21 @@
+E26 Lab - Cubic v0.1.0 EXPERIMENTAL | Windows x64 VST3
+Engine: actual 202C schematic connectivity simulated via nonlinear DC
+MNA with provisional Ebers-Moll BJTs/JFET/diodes. 65 current × 76 control
+voltage grid; bicubic interpolation, implicit input port loading.
+Four detector substeps, trapezoidal companion release capacitor solver.
+Audio at host rate, no lookahead, no audio oversampling; zero samples
+reported latency. 82E26/27 audio and control stages PARTIAL.
+
+Status: NON-ACCEPTANCE PROTOTYPE. NO CLAIM OF 90% HARDWARE ACCURACY.
+Actual 202C internal topology: drawing 340140 rev 02. Six selected
+resistors and individual device models not verified. Device parameters
+are illustrative, not manufacturer models; static DC reduction omits
+internal junction capacitances, C1, dynamic memory and noise. No exact
+board-level op amp, balanced signal path, ratio bias, sidechain feedback
+or supply model yet. Interim rectifier/ratio mapping and ideal diode
+link; timing resistors/capacitors drawn from original E27. +18 dBu
+calibration assumes full scale sine. Makeup and attack/release labels
+are controls, not independently verified timings. Use for comparison
+only; final models require hardware/circuit reference validation.
+Install: copy the .vst3 bundle to C:\Program Files\Common Files\VST3.
+No SSL branding or proprietary UI reproduced.

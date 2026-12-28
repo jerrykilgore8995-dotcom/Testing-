@@ -1,0 +1,8 @@
+* For numerical smoke testing only: simple illustrative semiconductor models.
+* NOT manufacturer supplied, NOT calibrated to actual 202C.
+.model DBX142081 NPN(IS=1e-14 BF=200 BR=4 VAF=100 CJE=8p CJC=4p TF=0.4n)
+.model DBX142091 PNP(IS=1e-14 BF=150 BR=4 VAF=100 CJE=12p CJC=5p TF=0.8n)
+.model DBX142151 NPN(IS=1e-14 BF=200 BR=4 VAF=100 CJE=8p CJC=4p TF=0.4n)
+.model DBX142161 PNP(IS=1e-14 BF=200 BR=4 VAF=100 CJE=8p CJC=4p TF=0.4n)
+.model DBX142311 NJF(VTO=-2 BETA=75u LAMBDA=0.01 RD=10 RS=10 CGS=6p CGD=3p)
+.model DBX140031 D(IS=2e-9 N=1.7 RS=0.6 CJO=3p TT=4n)

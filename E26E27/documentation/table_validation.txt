@@ -1,0 +1,3 @@
+bicubic normalized RMS error % 0.13665374451041654 max absolute uA 4.914610401514016
+bilinear normalized RMS error % 0.12853686055546754 max absolute uA 2.229975083763809
+ideal reduced normalized RMS error % 0.8915090497250613 max absolute uA 23.706334968915094

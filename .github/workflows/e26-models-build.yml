@@ -1,0 +1,39 @@
+name: E26 experimental Windows VST3
+on:
+  push:
+    branches: [e26e27-lab]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S E26E27 -B build -G "Visual Studio 17 2022" -A x64
+      - name: Build
+        run: cmake --build build --config Release --parallel 2
+      - name: Native CPU benchmark
+        shell: pwsh
+        run: |
+          & ./build/Release/E26Bench.exe | Tee-Object -FilePath bench-windows.csv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          foreach ($v in @("Cubic","Linear","Reduced")) {
+            $bundle = Get-ChildItem "build/E26${v}_artefacts/Release/VST3" -Filter "*.vst3" | Select-Object -First 1
+            if (-not $bundle) { throw "Missing VST3 bundle: $v" }
+            $stage = "package/$v"
+            New-Item -ItemType Directory -Force $stage | Out-Null
+            Copy-Item $bundle.FullName $stage -Recurse
+            Copy-Item "E26E27/about/$v.txt" "$stage/About Me.txt"
+            Copy-Item bench-windows.csv "$stage/CPU benchmark.csv"
+            Copy-Item build/_deps/juce-src/LICENSE.md "$stage/JUCE-LICENSE.md"
+            Compress-Archive -Path "$stage/*" -DestinationPath "release/E26-Lab-$v-v0.1-Windows-x64-VST3.zip"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: E26-Lab-Windows-x64
+          path: release/*.zip
