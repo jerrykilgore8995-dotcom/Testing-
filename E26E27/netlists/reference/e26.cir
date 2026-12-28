@@ -1,7 +1,7 @@
 * Nominal 82E26 rev B March 1984. Independently entered connectivity.
 * Pins: bus current source boundary, pre/post patches normalled internally.
 * External rails and control; 15 trim open if trim switch off.
-* 2/4/10 ratio selected by respective pole (0,1,2). C21 value unmarked.
+* 2/4/10/1.5 ratio selected by respective pole (0,1,2,3); 1.5 is a custom extension. C21 value unmarked.
 * Nominal R50 selected 15k+1k and LM394 substitutes (provisional).
 * No licensing representation for TI macro models; supply separately.
 .subckt E26MIX BUS BUS0 SEND P18 N18 GND
@@ -141,15 +141,15 @@ D5 T7O TN7 DSW
 D6 LINK T7O DSW
 XT7 GND TN7 P18 N18 T7O TL081
 R39 BIAS7 R4 510k
-R40 BIAS7 R2 270k
-R41 BIAS7 R7 68k
+R40 BIAS7 R2 {RATIO==3 ? 120k : 270k}
+R41 BIAS7 R7 {RATIO==3 ? 27k : 68k}
 R42 R10 N12 1.2meg
 R43 R4 N12 1.6meg
 R44 R2 N12 3.9meg
 R45 R7 P12 620k
 D7 R2 R7 DSW
 * Closed selector (exact contact assignments verified in SSL service manual).
-RSW2 TN7 R2 {RATIO==0 ? .01 : 1e12}
+RSW2 TN7 R2 {(RATIO==0 || RATIO==3) ? .01 : 1e12}
 RSW4 TN7 R4 {RATIO==1 ? .01 : 1e12}
 RSW10 TN7 R10 {RATIO==2 ? .01 : 1e12}
 .ends E26PATH

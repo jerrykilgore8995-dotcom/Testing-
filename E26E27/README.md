@@ -1,11 +1,17 @@
-# E26/E27 circuit-derived stereo compressor v0.3
-Windows x64 VST3, three variants using the same nominal 82E26/82E27 topology:
+# E26/E27 circuit-derived stereo compressor v0.6
+Windows x64 VST3, five variants using the same nominal 82E26/82E27 topology:
 - Cubic: ngspice 202C nonlinear DC grid, bicubic interpolation, 2x audio oversampling, trapezoidal timing.
 - Linear: same grid, bilinear interpolation, 2x audio oversampling, backward Euler timing.
 - Precision: same nonlinear grid, bicubic interpolation, 4x cascaded oversampling, trapezoidal timing.
 
+- Variance: same 4x engine, four independently solved 202C specimens with 2–5% pair AREA mismatch, nominal factory-trim estimates retained.
+
+- Variance1: same model with precisely 1% pair mismatch, same signs as Variance.
+
+New 1.5:1 position in all five variants uses switched 120k/27k R40/R41 in the E26 ratio network, not gain scaling. Original ratios retain their settings. See documentation/V06.md.
+
 This is a complete integrated compressor engine, NOT an experimentally verified
-90% reconstruction of the hardware. All three model signal AND detector
+90% reconstruction of the hardware. All five model signal AND detector
 VCAs, patch input/output stages, original ratio resistors, threshold and
 makeup controls, timing, control and rail loading, analog noise and hum.
 The optional console mix amplifier is a linear SPICE-derived equivalent
@@ -16,8 +22,7 @@ Bypass is latency compensated. Noise can be disabled for harmonic analysis.
 No lookahead. 60 host samples 2x, 90 host samples 4x.
 
 Reference: independently entered dbx 202C rev02 device connectivity and
-82E26/82E27 stereo path, TI NE5534 and TL081 period macro models, TI LM324
-family proxy for CA324; TL081 proxy for LF351. All reference device model
+82E26/82E27 stereo path, TI NE5534 and TL081 period macro models, National LM324 family proxy for CA324 and National LF351. All reference device model
 files must be acquired separately. The original 202C factory trim procedure
 and matched transistor device parameters are still unavailable, thus
 provisional values are not guaranteed to reproduce the actual vintage unit.
@@ -32,7 +37,7 @@ https://www.ka-electronics.com/images/SSL/ssl_82E27.pdf
 Module schematic: https://proaudiodesignforum.com/images/pdf/dBx_200_202_202C_2001_2000T_202XT_Schematics_Merged.pdf
 TI vendor model resources: SLOJ049 (NE5534), SLOJ069 (TL081), SGLM009D (LM324).
 Model assumptions and source links: documentation/PHYSICAL-MODEL-REQUIREMENTS.md.
-Historical v0.2 test files are not v0.3 performance evidence.
+Historical v0.2–v0.5 test files are not v0.6 performance evidence.
 
 ## Build and test
 Windows x64 MSVC, CMake 3.22+, JUCE 8.0.6 from upstream:

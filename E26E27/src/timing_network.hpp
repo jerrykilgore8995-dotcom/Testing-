@@ -5,7 +5,7 @@
 namespace e26e27 {
 // 82E27 rev 8 values. The selector labels are not assumed to be RC time constants.
 inline constexpr std::array<double,6> attack_ohms{820,2700,8200,27000,82000,270000};
-inline constexpr std::array<double,4> release_ohms{100000,270000,560000,1200000};
+inline constexpr std::array<double,4> release_ohms{180000,270000,560000,1200000};
 inline constexpr double timing_shunt_ohms=3300000; // R13; buffer input loading additional
 struct Branch {
     double r,c,v=0,ic=0;

@@ -5,7 +5,7 @@
 RA LINK TIME {ATK}
 R13 TIME GND 3.3meg
 * actual auto series network and fixed release parallel branches
-RFR TIME GND {REL==0 ? 100k : REL==1 ? 270k : REL==2 ? 560k : REL==3 ? 1.2meg : 1e14}
+RFR TIME GND {REL==0 ? 180k : REL==1 ? 270k : REL==2 ? 560k : REL==3 ? 1.2meg : 1e14}
 CFR TIME GND {REL==4 ? 1e-18 : .47u}
 RAR1 TIME AT {REL==4 ? 91k : 1e14}
 CAR1 TIME AT {REL==4 ? .47u : 1e-18}
@@ -18,8 +18,9 @@ R15 BUF METER 2k
 RM METER GND 1k
 D13 METER GND DZ1V5
 * makeup pot supplied by 12V zener; pin 16 compressor on.
-R16 P18 Z12 4.7k
-DZ Z12 GND DZ12
+D2 P18 MKFEED DSW
+R16 MKFEED Z12 4.7k
+DZ GND Z12 DZ12
 RMP1 Z12 MK {max(.01,25000*(1-MAKE/15))}
 RMP2 MK GND {max(.01,25000*MAKE/15)}
 R19 BUF TNMA 100k

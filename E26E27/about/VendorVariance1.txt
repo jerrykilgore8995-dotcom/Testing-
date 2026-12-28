@@ -1,0 +1,14 @@
+E26 Lab VendorVariance1 v0.6
+4x bicubic interpolation, trapezoidal timing; 90 host samples. Four fixed independently randomized 202C cells. Twelve BJT devices in six pairs per cell, exactly 1% relative AREA mismatch, seed 20261228. Nominal trims unchanged; no harmonic synthesizer. Startup DC settling in prepareToPlay. Shared nominal rail and AC derivative approximations. Raw untrimmed experimental variant, not yet factory-calibrated to vintage tolerance.
+
+Windows x64 VST3, circuit-derived stereo E26/E27 experimental compressor.
++18 dBu = 0 dBFS full-scale sine. Nominal 10k output load.
+Original independent UI; 2/4/10:1 plus custom 1.5:1 physical branch
+(120k/27k for R40/R41). Original three indices preserved.
+Models: underlying 202C component-connected SPICE grid, finite loading,
+capacitor charge models, opamp reductions, detector, release, rail/noise.
+Selected trim resistor values fitted, not original factory values.
+Neither capacitor coefficients nor original E-series noise are fully measured.
+Unresolved historical 650 vs ~800 ohm VCA control input discrepancy retained.
+90% hardware accuracy has not been established. Independent project; no SSL affiliation.
+Read V06.md and CSV measurements; check realtime operation on your machine.

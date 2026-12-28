@@ -27,5 +27,5 @@ template<int M>void all(){for(double hz:{20.,100.,1000.,5000.,10000.,15000.,2000
 int main(){
  std::cout<<"engine,Hz,level_dBFS,gain_dB,phase_deg,observable_THD_pct,GR_dB";
  for(int k=2;k<=20;++k)std::cout<<",K"<<k<<"_relative_db";
- std::cout<<"\n";all<2>();
+ std::cout<<"\n";all<0>();all<1>();all<2>();
 }
