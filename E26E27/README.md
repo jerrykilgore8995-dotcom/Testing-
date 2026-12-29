@@ -1,4 +1,4 @@
-# E26/E27 circuit-derived stereo compressor v0.14
+# E26/E27 circuit-derived stereo compressor v0.15
 Windows x64 VST3, six variants using the same nominal 82E26/82E27 topology:
 - Cubic: ngspice 202C nonlinear DC grid, bicubic interpolation, 2x audio oversampling, trapezoidal timing.
 - Linear: same grid, bilinear interpolation, 2x audio oversampling, backward Euler timing.
@@ -9,6 +9,8 @@ Windows x64 VST3, six variants using the same nominal 82E26/82E27 topology:
 - Variance1: same model with precisely 1% pair mismatch, same signs as Variance.
 
 - GoldCanPrimary: selected 4x model with independent 1–3% pair mismatch. See documentation/V12.md; v0.7 accepted decisions are in V07.md.
+
+v0.15 adds a third X-Logic voicing (single trimmed THAT2181A per VCA and matched low-loss signal capacitors). See documentation/V15.md for the measured model endpoints and limitations. E and G retain their existing circuits; Mix Amp remains hidden and disabled in the primary build.
 
 v0.14 adds an experimental G-series fixed-1%-mismatch switch to GoldCanPrimary, replacing and disabling Mix Amp in that build. Default E mode remains the original full 1–3% engine. Comparison to the measured FX G384 is documented in V14.md and gseries_mismatch_g384_v14.csv. v0.13 was an editor-only update (V13.md).
 

@@ -60,7 +60,7 @@ int main(){
     set(bypass,0);require(in->getToggleState(),"IN not inverse of bypass");
     in->setToggleState(false,juce::sendNotificationSync);require(eq(actual(bypass),1),"IN cannot turn compressor off");
     in->setToggleState(true,juce::sendNotificationSync);require(eq(actual(bypass),0),"IN cannot turn compressor on");
-    for(const auto* id:{"noise","gseries"}){
+    for(const auto* id:{"noise","gseries","xlogic"}){
         auto* toggle=dynamic_cast<juce::Button*>(find(*editor,id));
         require(toggle!=nullptr,"Missing utility control");
         auto& param=parameter(*p,id);
@@ -72,22 +72,35 @@ int main(){
     require(!find(*editor,"mix"),"Legacy Mix Amp control is visible");
     auto& gseries=parameter(*p,"gseries");
     auto& mix=parameter(*p,"mix");
+    auto& xlogic=parameter(*p,"xlogic");
+    auto* gb=dynamic_cast<juce::Button*>(find(*editor,"gseries"));
+    auto* xb=dynamic_cast<juce::Button*>(find(*editor,"xlogic"));
+    require(eq(actual(xlogic),0),"Default X-Logic must be off");
+    set(gseries,1);set(xlogic,1);require(xb->getToggleState()&&!gb->getToggleState(),"Host conflict must prioritize X-Logic");
+    gb->setToggleState(true,juce::sendNotificationSync);
+    require(eq(actual(gseries),1)&&eq(actual(xlogic),0)&&gb->getToggleState(),"G selection must clear X-Logic");
+    xb->setToggleState(true,juce::sendNotificationSync);
+    require(eq(actual(xlogic),1)&&eq(actual(gseries),0)&&xb->getToggleState(),"X selection must clear G-series");
+    juce::MemoryBlock xState;p->getStateInformation(xState);set(xlogic,0);
+    p->setStateInformation(xState.getData(),int(xState.getSize()));
+    require(eq(actual(xlogic),1)&&xb->getToggleState(),"X-Logic preset recall failed");
+    set(xlogic,0);
     require(eq(actual(gseries),0),"Default G-series mode must be off");
     set(gseries,1);set(ratio,3);juce::MemoryBlock state;p->getStateInformation(state);
     set(ratio,0);set(gseries,0);p->setStateInformation(state.getData(),int(state.getSize()));
     require(eq(actual(ratio),3)&&eq(knob->getValue(),0),"Saved 1.5:1 state not recalled");
     require(eq(actual(gseries),1)&&dynamic_cast<juce::Button*>(find(*editor,"gseries"))->getToggleState(),"G-series not recalled");
     auto legacy=juce::AudioProcessor::getXmlFromBinary(state.getData(),int(state.getSize()));
-    for(auto* child:legacy->getChildIterator()){
-        if(child->getStringAttribute("id")=="gseries"){legacy->removeChildElement(child,true);break;}
+    for(const auto* id:{"gseries","xlogic"})for(auto* child:legacy->getChildIterator()){
+        if(child->getStringAttribute("id")==id){legacy->removeChildElement(child,true);break;}
     }
     for(auto* child:legacy->getChildIterator())if(child->getStringAttribute("id")=="mix")child->setAttribute("value",1.);
     juce::MemoryBlock old;juce::AudioProcessor::copyXmlToBinary(*legacy,old);
     p->setStateInformation(old.getData(),int(old.getSize()));
-    require(eq(actual(gseries),0)&&eq(actual(mix),0),"Old preset must restore E and force mix off");
+    require(eq(actual(gseries),0)&&eq(actual(xlogic),0)&&eq(actual(mix),0),"Old preset must restore E and force mix off");
     set(ratio,1);set(parameter(*p,"noise"),0);
     auto render=[&](float mode,float legacyMix){
-        set(gseries,mode);set(mix,legacyMix);p->prepareToPlay(44100,512);
+        set(gseries,mode==1?1.f:0.f);set(xlogic,mode==2?1.f:0.f);set(mix,legacyMix);p->prepareToPlay(44100,512);
         require(p->getLatencySamples()==90,"Latency changed");
         std::vector<float> result;juce::MidiBuffer midi;
         for(int b=0;b<8;++b){
@@ -100,7 +113,9 @@ int main(){
     auto e=render(0,0);require(e==render(0,1),"Legacy Mix Amp affected E DSP");
     auto g=render(1,0);require(g==render(1,1),"Legacy Mix Amp affected G DSP");
     require(e!=g,"G switch has no DSP effect");
-    set(gseries,0);set(mix,0);set(parameter(*p,"noise"),1);
+    auto x=render(2,0);require(x==render(2,1),"Legacy Mix Amp affected X DSP");
+    require(x!=e&&x!=g,"X switch has no independent effect");
+    set(gseries,0);set(xlogic,0);set(mix,0);set(parameter(*p,"noise"),1);
     // A real rendered JUCE editor, rather than a mock-up. No display or audio device required.
     auto preview=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.0f);
     require(preview.isValid(),"Could not render editor");

@@ -32,4 +32,4 @@ void run(int n,int ratio=1,int specimen=3) {
   std::sort(times.begin(),times.end());
   std::cout<<(V?2+V:M)<<","<<ratio<<","<<specimen<<","<<n<<","<<total/600<<","<<worst<<","<<times[593]<<","<<misses<<","<<e.reduction()<<","<<acc<<","<<cpuTotal/600<<","<<cpuWorst<<"\n";
 }
-int main(){std::cout<<"engine,ratio_index,vca_specimen,block,mean_ms,max_ms,p99_ms,deadline_misses_of_600,final_GR_db,checksum,mean_thread_CPU_ms,max_thread_CPU_ms\n";for(int r:{1,2})for(int n:{256,512}){for(int m:{3,2})run<2,3>(n,r,m);}}
+int main(){std::cout<<"engine,ratio_index,vca_specimen,block,mean_ms,max_ms,p99_ms,deadline_misses_of_600,final_GR_db,checksum,mean_thread_CPU_ms,max_thread_CPU_ms\n";for(int r:{1,2})for(int n:{256,512}){for(int m:{3,2,4})run<2,3>(n,r,m);}}

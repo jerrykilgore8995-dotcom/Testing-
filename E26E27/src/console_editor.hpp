@@ -99,7 +99,13 @@ class ConsolePanel final : public juce::Component,private juce::Timer {
     InSwitch in;
     juce::ToggleButton noise{"NOISE"};
 #if VCA_VARIANCE==3
-    juce::ToggleButton mix{"G-series"};
+    juce::ToggleButton mix{"G-series"},xlogic{"X-Logic"};
+    std::unique_ptr<juce::ParameterAttachment> gAttachment,xAttachment;
+    bool gRequested=false,xRequested=false;
+    void syncModeButtons(){
+        mix.setToggleState(gRequested&&!xRequested,juce::dontSendNotification);
+        xlogic.setToggleState(xRequested,juce::dontSendNotification);
+    }
 #else
     juce::ToggleButton mix{"MIX AMP"};
 #endif
@@ -160,7 +166,9 @@ class ConsolePanel final : public juce::Component,private juce::Timer {
         // Subordinate utility strip: these are existing plug-in functions, not imitation hardware controls.
         g.setColour(color(0xff252723));g.fillRect(20,573,width-40,25);
         g.setColour(color(0xff5b5e55));g.drawHorizontalLine(573,20.f,float(width-20));
+#if VCA_VARIANCE!=3
         print(g,"E26 / E27",284,577,78,17,9.5f);
+#endif
     }
     void drawMeter(juce::Graphics& g){
         const juce::Rectangle<float> frame(52,29,288,145);
@@ -229,20 +237,31 @@ public:
 #if VCA_VARIANCE==3
         mix.setComponentID("gseries");
         mix.setTooltip("G-series: fixed 1% VCA pair mismatch; original timing circuit");
+        addAndMakeVisible(xlogic);xlogic.setComponentID("xlogic");
+        xlogic.setTooltip("X-Logic: single trimmed THAT2181A per VCA, matched low-loss signal caps");
+        xlogic.setBounds(265,573,100,25);
 #else
         mix.setComponentID("mix");mix.setTooltip("Optional console mix amplifier");
 #endif
         noise.setTooltip("Circuit noise, power supply hum and hiss");
-        noise.setBounds(25,573,114,25);mix.setBounds(145,573,122,25);
+        noise.setBounds(25,573,114,25);mix.setBounds(145,573,115,25);
         nA=std::make_unique<VA::ButtonAttachment>(p.parameters(),"noise",noise); 
 #if VCA_VARIANCE==3
-        miA=std::make_unique<VA::ButtonAttachment>(p.parameters(),"gseries",mix);
+        gAttachment=std::make_unique<juce::ParameterAttachment>(*p.parameters().getParameter("gseries"),[this](float v){gRequested=v>.5f;syncModeButtons();},nullptr);
+        xAttachment=std::make_unique<juce::ParameterAttachment>(*p.parameters().getParameter("xlogic"),[this](float v){xRequested=v>.5f;syncModeButtons();},nullptr);
+        mix.onClick=[this]{bool on=mix.getToggleState();if(on)xAttachment->setValueAsCompleteGesture(0.f);gAttachment->setValueAsCompleteGesture(on?1.f:0.f);syncModeButtons();};
+        xlogic.onClick=[this]{bool on=xlogic.getToggleState();if(on)gAttachment->setValueAsCompleteGesture(0.f);xAttachment->setValueAsCompleteGesture(on?1.f:0.f);syncModeButtons();};
+        gAttachment->sendInitialUpdate();xAttachment->sendInitialUpdate();
 #else
         miA=std::make_unique<VA::ButtonAttachment>(p.parameters(),"mix",mix);
 #endif
         startTimerHz(40);
     }
-    ~ConsolePanel() override{stopTimer();for(auto& k:knobs){k.onValueChange=nullptr;k.onDragStart=nullptr;k.onDragEnd=nullptr;}in.onClick=nullptr;setLookAndFeel(nullptr);}
+    ~ConsolePanel() override{stopTimer();for(auto& k:knobs){k.onValueChange=nullptr;k.onDragStart=nullptr;k.onDragEnd=nullptr;}in.onClick=nullptr;
+#if VCA_VARIANCE==3
+        mix.onClick=nullptr;xlogic.onClick=nullptr;
+#endif
+        setLookAndFeel(nullptr);}
     void paint(juce::Graphics& g) override{g.drawImageAt(face,0,0);drawMeter(g);}
 };
 } // namespace e26panel

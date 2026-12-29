@@ -22,6 +22,7 @@
 #include "vca_primary_current_OnePct.hpp"
 #include "vca_primary_current.hpp"
 #include "sidechain_circuit.hpp"
+#include "vca2181a.hpp"
 namespace e26e27 {
 inline double clamp(double x,double l,double h){return std::clamp(x,l,h);}
 inline double db(double x){return 20*std::log10(std::max(1e-12,x));}
@@ -62,6 +63,7 @@ struct Cap {
     DielectricMemory da{};
     bool physical=false,ta=false;
     double lossZ=0,lossG=0,lossV=0,lossI=0,lossR=0,lossTau=.001;
+    void adoptState(const Cap& other){v=other.v;ic=other.ic;da.initial(v);lossV=lossR*other.lossI;lossI=other.lossI;}
     void configure(int type,double dt){
         physical=true;ta=type==1;
         // Series dispersive loss impedance R/(1+jw tau) alongside a
@@ -288,11 +290,39 @@ inline double johnson(double r,double bw){return std::sqrt(4*1.380649e-23*298.15
 // small AC correction is the low-frequency Taylor reduction of the
 // separately solved small-signal reference (phase ~0.2 deg at 20k, unity).
 // No device substitution or empirical extra saturation applied here.
+using VcaWeights=std::array<double,4>;
+inline constexpr int specimenIds[4]={3,2,0,4};
 template<int Mode,bool Side=false,int Mismatch=0> struct VCA {
     int unit=0;
     double vin=0,prev=0,prev2=0,drawP=0,drawN=0;
     struct Terminal { double vin,x,drawP,drawN,ec; };
     Terminal solve(double current,double ec,double p15,double n15,double vo,int specimen) const{
+        if constexpr(Mismatch==3) if(specimen==4){
+            const int ss=Side?1:0;
+            double u=clamp((current+.0012)/.0000075,0.,320.);
+            int i=std::min(int(u),319);double f=u-i;
+            auto eval=[&](const auto& a,double E,int z){
+                double v=clamp((E+.75)/.025,0.,150.);int j=std::min(int(v),149);double g=v-j;
+                auto get=[&](int jj,int ii){return a[std::clamp(jj,0,150)][std::clamp(ii,0,320)][z];};
+                auto row=[&](int jj){return cubic(get(jj,i-1),get(jj,i),get(jj,i+1),get(jj,i+2),f);};
+                return cubic(row(j-1),row(j),row(j+1),row(j+2),g);
+            };
+            // Modern parts use a buffered, low-Z 20/167.84 voltage adapter,
+            // included in the coordinate of their SPICE terminal grids.
+            double a=eval(xlogicGrid[ss],ec,0),x=eval(xlogicGrid[ss],ec,1);
+            double ui=clamp((current+.0012)/.00015,0.,16.),ue=clamp((ec+.75)/.25,0.,15.);
+            int ii=std::min(int(ui),15),jj=std::min(int(ue),14);
+            double fi=ui-ii,fe=ue-jj;
+            auto bilinear=[&](const auto& t,int z){
+                double c=t[jj][ii][z]+fi*(t[jj][ii+1][z]-t[jj][ii][z]);
+                double d=t[jj+1][ii][z]+fi*(t[jj+1][ii+1][z]-t[jj+1][ii][z]);return c+fe*(d-c);
+            };
+            const auto& r=xlogicRail[ss];const auto& t=xlogicLoad[ss];
+            double dp=p15-15.,dn=n15+15.,dv=clamp(vo-(Side?0.:-.00022736),-.01,.01);
+            return {a+bilinear(r,0)*dp+bilinear(r,2)*dn+bilinear(r,4)*dv,
+                x+bilinear(r,1)*dp+bilinear(r,3)*dn+bilinear(r,5)*dv,
+                bilinear(t,0),bilinear(t,1),ec};
+        }
         double vin=0,drawP=0,drawN=0;
         if constexpr(Mismatch==3){
             // R13/R31 (909 ohms) driven from the 82E27 control output.
@@ -372,10 +402,39 @@ template<int Mode,bool Side=false,int Mismatch=0> struct VCA {
         double x=q.x;
         double delay=(Side?(2.47e-9+1.45e-9*std::max(0.,ec)*std::max(0.,ec)):(.72e-9+.30e-9*std::max(0.,ec)*std::max(0.,ec)))/dt;
         double boost=(ec<0?1.98e-14:(Side?8.84e-15:9.69e-15)/(1+std::max(0.,ec)))/(dt*dt);
+        if constexpr(Mismatch==3) if(specimen==4 && blend>=1.){
+            double e=clamp((ec+.75)/.25,0.,15.);int k=std::min(int(e),14);
+            const auto& a=xlogicAC[Side?1:0];
+            delay=(a[k][0]+(e-k)*(a[k+1][0]-a[k][0]))/dt;
+            boost=(a[k][1]+(e-k)*(a[k+1][1]-a[k][1]))/(dt*dt);
+        }
         double out=x-delay*(x-prev)-boost*(x-2*prev+prev2);
         prev2=prev;prev=x;
         return out;
     }
+    double step(double current,double ec,double dt,double p15,double n15,double vo,const VcaWeights& w){
+        if constexpr(Mismatch!=3) return step(current,ec,dt,p15,n15,vo);
+        for(int k=0;k<4;++k)if(w[k]==1.)return step(current,ec,dt,p15,n15,vo,specimenIds[k],1.);
+        Terminal q{};double delay=0,boost=0;
+        for(int k=0;k<4;++k) if(w[k]>0.){
+            const auto t=solve(current,ec,p15,n15,vo,specimenIds[k]);
+            q.vin+=w[k]*t.vin;q.x+=w[k]*t.x;q.drawP+=w[k]*t.drawP;q.drawN+=w[k]*t.drawN;
+            double e=t.ec,ee=std::max(0.,e);
+            double d=Side?(2.47e-9+1.45e-9*ee*ee):(.72e-9+.30e-9*ee*ee);
+            double b=e<0?1.98e-14:(Side?8.84e-15:9.69e-15)/(1+ee);
+            if(k==3){
+                double u=clamp((e+.75)/.25,0.,15.);int j=std::min(int(u),14);
+                const auto& a=xlogicAC[Side?1:0];
+                d=a[j][0]+(u-j)*(a[j+1][0]-a[j][0]);
+                b=a[j][1]+(u-j)*(a[j+1][1]-a[j][1]);
+            }
+            delay+=w[k]*d/dt;boost+=w[k]*b/(dt*dt);
+        }
+        vin=q.vin;drawP=q.drawP;drawN=q.drawN;
+        double x=q.x,out=x-delay*(x-prev)-boost*(x-2*prev+prev2);
+        prev2=prev;prev=x;return out;
+    }
+
 };
 inline double ratioDrive(double rectified,int ratio,double supply=12.){
     double current=rectified/20000.,b;
@@ -400,7 +459,7 @@ inline constexpr double cvDivider=800./(800.+909.+4.*100.);
 struct Parameters{
     double threshold=-26.,makeup=0.;int ratio=1,attack=3,release=4;
     bool bypass=false,noise=true,mix=false;
-    int vcaSpecimen=3; // 0 matched, 2 fixed 1%, 3 existing 1–3%.
+    int vcaSpecimen=3; // 0 matched, 2 fixed 1%, 3 existing 1–3%, 4 single trimmed 2181A.
 #ifdef E26_TEST_FIXED_CONTROL
     bool holdControl=false;
 #endif
@@ -442,6 +501,7 @@ template<int Mode,int Mismatch=0> class Engine{
         // actual 30.1k/33p feedback, 47-ohm driver and shunt termination.
         Cap in{5e-6,1.6,0,4.4e-6},aCouple{2.2e-6,1.5,1.2e-4,1.75e-5},
             dCouple{6.8e-6,1.2,1.2e-3,1.75e-4},out{5e-6,1.6,0,4.4e-6};
+        Cap cleanIn{},cleanA{},cleanD{},cleanOut{};
         TIA t2=ne5534(30100,33e-12,1/(1./15000+1./94000)),
             t3=ne5534(15000,22e-12,1/(1./15000+1./30100)),
             t4=ne5534(30100,33e-12,10010),
@@ -458,7 +518,40 @@ template<int Mode,int Mismatch=0> class Engine{
     unsigned dryPos=0;
     ReleaseNetwork rel{4};Supply supply{};ControlStages controls{};
     int last=4;bool priming=false;
-    int cleanSpecimen=2;double specimenBlend=0.;
+    VcaWeights weights{1.,0.,0.,0.},startWeights{1.,0.,0.,0.};
+    int targetMode=0;double transition=1.;
+    static double capCurrent(Cap& a,Cap& b,double w,double v,double r,double dt){
+        if(w<=0.)return a.current(v,r,dt);if(w>=1.)return b.current(v,r,dt);
+        double x=a.current(v,r,dt);return x+(b.current(v,r,dt)-x)*w;
+    }
+    static LoadPort capLoad(const Cap& a,const Cap& b,double w,double v,double r,double dt){
+        if(w<=0.)return a.receivingLoad(v,r,dt);if(w>=1.)return b.receivingLoad(v,r,dt);
+        auto x=a.receivingLoad(v,r,dt),y=b.receivingLoad(v,r,dt);
+        return {x.g+(y.g-x.g)*w,x.h+(y.h-x.h)*w};
+    }
+    void updateVoicing(int specimen){
+        int desired=specimen==4?3:specimen==0?2:specimen==2?1:0;
+        const double old=weights[3];
+        if(priming){weights={};weights[desired]=1.;targetMode=desired;transition=1.;}
+        else{
+            if(targetMode!=desired){startWeights=weights;targetMode=desired;transition=0.;}
+            if(transition<1.){
+                transition=std::min(1.,transition+dt/.01);
+                for(int k=0;k<4;++k)weights[k]=(1.-transition)*startWeights[k]+(k==targetMode?transition:0.);
+            }
+        }
+        double x=weights[3];if(x==old)return;
+        for(int j=0;j<2;++j){
+            auto& a=c[j];
+            if(!priming){
+                if(old==0.){a.cleanIn.adoptState(a.in);a.cleanA.adoptState(a.aCouple);a.cleanD.adoptState(a.dCouple);a.cleanOut.adoptState(a.out);}
+                if(old==1.){a.in.adoptState(a.cleanIn);a.aCouple.adoptState(a.cleanA);a.dCouple.adoptState(a.cleanD);a.out.adoptState(a.cleanOut);}
+            }
+            auto cf=[x](double base,double scale){return x==0.?base*scale:x==1.?base:base*(scale+(1.-scale)*x);};
+            a.t2.cf=cf(33e-12,c7Scale[j]);a.t3.cf=cf(22e-12,c10Scale[j]);
+            a.t4.cf=cf(33e-12,c15Scale[j]);a.t5.cf=cf(22e-12,c17Scale[j]);
+        }
+    }
     std::array<double,2> traceV{},tracePrev{};double groundI=0.;
     double dt=1./88200.,gr=0,thr=0,mk=0,sideEC=0,mainEC=0,bw=44100.;
     double nv2=0,nv3=0,nv4=0,nv5=0,nvca=0,nvaIn=0,nvdIn=0,sqrtBW=0;
@@ -467,22 +560,18 @@ template<int Mode,int Mismatch=0> class Engine{
             double e=clamp((ec+.75)/.25,0.,15.);
             int k=std::min(int(e),14);
             auto density=[&](const auto& n){return sqrtBW*(n[k]+(e-k)*(n[k+1]-n[k]));};
-            if(specimenBlend<=0.)return density(primaryNoise[unit]);
-            const auto& n=cleanSpecimen==0?primaryNoiseMatched[unit]:primaryNoiseOnePct[unit];
-            if(specimenBlend>=1.)return density(n);
-            double old=density(primaryNoise[unit]);return old+(density(n)-old)*specimenBlend;
+            auto n=[&](int k){return k==0?density(primaryNoise[unit]):k==1?density(primaryNoiseOnePct[unit]):k==2?density(primaryNoiseMatched[unit]):density(xlogicNoise[unit>=2?1:0]);};
+            double result=0.;
+            for(int k=0;k<4;++k){if(weights[k]==1.)return n(k);if(weights[k]>0.)result+=weights[k]*n(k);}
+            return result;
         }else return nvca;
     }
     static constexpr double peak=8.7067;
     static constexpr double drive2=5000./5047.,drive4=15000./15047.;
     void tick(double& l,double& r,const Parameters& p){
         const double x[2]={l*peak,r*peak};
-        if constexpr(Mismatch==3){
-            bool clean=p.vcaSpecimen==0||p.vcaSpecimen==2;
-            if(clean)cleanSpecimen=p.vcaSpecimen;
-            double target=clean?1.:0.;
-            specimenBlend=priming?target:clamp(specimenBlend+clamp(target-specimenBlend,-dt/.01,dt/.01),0.,1.);
-        }
+        if constexpr(Mismatch==3)updateVoicing(p.vcaSpecimen);
+        const double xWeight=Mismatch==3?weights[3]:0.;
         const int ratio=std::clamp(p.ratio,0,3),rr=std::clamp(p.release,0,4);
         const double attack=attack_ohms[std::clamp(p.attack,0,5)];
         if(rr!=last){double s=rel.voltage();rel=ReleaseNetwork(rr);if constexpr(Mismatch==3)rel.configure(dt*.5,rr);rel.initial(s);last=rr;}
@@ -538,44 +627,44 @@ template<int Mode,int Mismatch=0> class Engine{
                 double m=vInput-s.mixLF.low(vInput,dt,1/(2*3.141592653589793*2.4));
                 vInput=s.mixHF.low(m,dt,1/(2*3.141592653589793*106000.))*(15849./16000.);
             }
-            double i2=s.in.current(drive2*vInput-s.t2.vn,30100+47.*drive2,dt);
+            double i2=capCurrent(s.in,s.cleanIn,xWeight,drive2*vInput-s.t2.vn,30100+47.*drive2,dt);
             // Representative parasitic between other card post trace and T2 summing
             // node. Coupling current follows the voltage difference/charge;
             // a causal one-internal-step approximation of mutual C.
             if constexpr(Mismatch==3)i2+=.015e-12*((traceV[1-j]-tracePrev[1-j]))/dt;
             LoadPort load2{};
             if constexpr(Mismatch==3){
-                load2=s.aCouple.receivingLoad(s.a.vin,15000.,dt);
+                load2=capLoad(s.aCouple,s.cleanA,xWeight,s.a.vin,15000.,dt);
                 load2.g+=1/94000.;load2.h-=s.d.vin/94000.;
             }
             double v2=s.t2.step(i2+noise*nv2,dt,supply.p18,supply.n18,hum,0.,load2);
             double iD=(v2-s.d.vin)/94000.;
-            double d=s.d.step(iD+(p.noise && Mismatch==3?s.rng.sample()*nvdIn:0.),sideEC,dt,supply.p15,supply.n15,s.t5.vn,cleanSpecimen,specimenBlend)+(p.noise?vcaNoise(j+2,sideEC)*s.rng.sample():0.);
+            double d=s.d.step(iD+(p.noise && Mismatch==3?s.rng.sample()*nvdIn:0.),sideEC,dt,supply.p15,supply.n15,s.t5.vn,weights)+(p.noise?vcaNoise(j+2,sideEC)*s.rng.sample():0.);
             LoadPort load5{};
-            if constexpr(Mismatch==3)load5=s.dCouple.receivingLoad(s.detector.inputOffset,10000.,dt);
+            if constexpr(Mismatch==3)load5=capLoad(s.dCouple,s.cleanD,xWeight,s.detector.inputOffset,10000.,dt);
             double v5=s.t5.step(d+(p.noise?s.rng.sample()*nv5:0.),dt,supply.p18,supply.n18,hum5,0.,load5);
             if constexpr(Mismatch==3){
                 double off=s.detector.inputOffset;
-                double rectV=s.dCouple.current(v5-off,10000.,dt)*10000.+off;
+                double rectV=capCurrent(s.dCouple,s.cleanD,xWeight,v5-off,10000.,dt)*10000.+off;
                 s.drive=s.detector.tick(rectV,ratio,supply.p18,supply.n18,dt);
             }else{
-                double rectV=s.dCouple.current(v5,10000.,dt)*10000.;
+                double rectV=capCurrent(s.dCouple,s.cleanD,xWeight,v5,10000.,dt)*10000.;
                 double rect=std::abs(rectV);
                 double pole=1./(2*3.14159265358979323846*750000.);
                 s.drive=ratioDrive(s.rect.low(rect,dt,pole),ratio);
                 drive=std::max(drive,s.drive);
             }
             // Main path VCA input coupling and finite input terminal voltage.
-            double ia=s.aCouple.current(v2-s.a.vin,15000.,dt);
-            double oa=s.a.step(ia+(p.noise && Mismatch==3?s.rng.sample()*nvaIn:0.),mainEC,dt,supply.p15,supply.n15,s.t3.vn,cleanSpecimen,specimenBlend)+(p.noise?vcaNoise(j,mainEC)*s.rng.sample():0.);
+            double ia=capCurrent(s.aCouple,s.cleanA,xWeight,v2-s.a.vin,15000.,dt);
+            double oa=s.a.step(ia+(p.noise && Mismatch==3?s.rng.sample()*nvaIn:0.),mainEC,dt,supply.p15,supply.n15,s.t3.vn,weights)+(p.noise?vcaNoise(j,mainEC)*s.rng.sample():0.);
             LoadPort load3{};
             if constexpr(Mismatch==3){
-                load3=s.out.receivingLoad(s.t4.vn,30100+47.*drive4,dt);
+                load3=capLoad(s.out,s.cleanOut,xWeight,s.t4.vn,30100+47.*drive4,dt);
                 load3.g=1./15047.+drive4*drive4*load3.g;
                 load3.h*=drive4;
             }
             double v3=s.t3.step(oa+(p.noise?s.rng.sample()*nv3:0.),dt,supply.p18,supply.n18,hum3,0.,load3);
-            double i4=s.out.current(drive4*v3-s.t4.vn,30100+47.*drive4,dt);
+            double i4=capCurrent(s.out,s.cleanOut,xWeight,drive4*v3-s.t4.vn,30100+47.*drive4,dt);
             double v4=s.t4.step(i4+(p.noise?s.rng.sample()*nv4:0.),dt,supply.p18,supply.n18,hum);
             (j==0?l:r)=v4*(10000./10010.)/peak;
             double loads[]={v2/13000.,v3/10000.,v4/10010.,v5/10000.};
@@ -639,14 +728,16 @@ public:
     static constexpr int latencySamples(){return Mode==2?90:60;}
     void reset(double rate){
         dt=1/(rate*substeps);bw=rate*substeps/2.;gr=thr=mk=mainEC=sideEC=0;
-        cleanSpecimen=2;specimenBlend=0.;
+        weights={1.,0.,0.,0.};startWeights=weights;targetMode=0;transition=1.;
         c={};traceV={};tracePrev={};groundI=0.;for(int j=0;j<2;++j){c[j].a.unit=j;c[j].d.unit=j+2;if constexpr(Mismatch==3){configurePrimaryTIA(c[j].t2);configurePrimaryTIA(c[j].t3);configurePrimaryTIA(c[j].t4);configurePrimaryTIA(c[j].t5,true);
             auto& a=c[j];const auto ip=pairCharge(10e-6,inputPairScale[j],j?1:-1),op=pairCharge(10e-6,outputPairScale[j],j?-1:1);
             a.in.c=ip.c;a.in.a2=ip.a2;a.in.a3=ip.a3;a.out.c=op.c;a.out.a2=op.a2;a.out.a3=op.a3;
             a.aCouple.c*=c9Scale[j];a.dCouple.c*=c18Scale[j];
             a.t2.cf*=c7Scale[j];a.t3.cf*=c10Scale[j];a.t4.cf*=c15Scale[j];a.t5.cf*=c17Scale[j];
             a.in.configure(0,dt);a.aCouple.configure(0,dt);
-            a.dCouple.configure(1,dt);a.out.configure(0,dt);a.detector.setup(dt);}}c[1].rng.state=0x98f172b1;rel=ReleaseNetwork(4);if constexpr(Mismatch==3)rel.configure(dt*.5,4);last=4;supply={};if constexpr(Mismatch==3)controls.setup(dt);
+            a.dCouple.configure(1,dt);a.out.configure(0,dt);a.detector.setup(dt);
+            auto clean=[&](Cap& p,double cap,double esr){p=Cap{};p.c=cap;p.esr=esr;p.physical=true;p.da.configure(cap,2,dt);};
+            clean(a.cleanIn,5e-6,.1);clean(a.cleanOut,5e-6,.1);clean(a.cleanA,2.2e-6,.2);clean(a.cleanD,6.8e-6,.15);}}c[1].rng.state=0x98f172b1;rel=ReleaseNetwork(4);if constexpr(Mismatch==3)rel.configure(dt*.5,4);last=4;supply={};if constexpr(Mismatch==3)controls.setup(dt);
         for(auto& f:up)f.setup();for(auto& f:down)f.setup();for(auto& f:up2)f.setup();for(auto& f:down2)f.setup();dry={};dryPos=0;
         nv2=std::hypot(johnson(30100,bw),4e-9*std::sqrt(bw))/30100;
         nv3=std::hypot(johnson(15000,bw)/15000,.6e-12*std::sqrt(bw));

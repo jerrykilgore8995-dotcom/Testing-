@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(E26E27Lab VERSION 0.14.0 LANGUAGES C CXX)
+project(E26E27Lab VERSION 0.15.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(FetchContent)
@@ -39,3 +39,6 @@ target_compile_definitions(E26EditorCheck PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CU
 target_link_libraries(E26EditorCheck PRIVATE E26GoldCanPrimary juce::juce_audio_utils juce::juce_recommended_config_flags)
 
 add_executable(E26GSeriesCheck tests/gseries_switch_test.cpp)
+
+add_executable(E26XLogicCheck tests/xlogic_switch_test.cpp)
+add_executable(E26XLogicMeasure tests/xlogic_measure.cpp)
