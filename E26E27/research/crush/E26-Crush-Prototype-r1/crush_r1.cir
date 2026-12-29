@@ -1,0 +1,48 @@
+E26 Crush r1 - standalone single-channel prototype
+VIN in 0 SIN(0 1.7370675219607568 1000)
+C1 in h1 120n
+R1 h1 0 10k
+E1 b1 0 h1 0 1
+C2 b1 h2 120n
+R2 h2 0 10k
+E2 band 0 h2 0 1
+RPRE band pre 10k
+CPRE band pre 18n
+RP2 pre 0 10k
+EDRV drv 0 pre 0 0.28
+RSER drv d 1000
+CSCHP band sc 82n
+RSCHP sc 0 10k
+BRECT rect 0 V=abs(V(sc))
+SPEAK rect ra rect env SPEAKMOD
+RATT ra env 3.3k
+CENV env 0 100n
+RREL env 0 1meg
+.model SPEAKMOD SW(RON=10 ROFF=1e12 VT=0 VH=1e-5)
+BCTRL ctl 0 V=min(-0.771515613,max(-1.27,-1.27+0.1425*max(V(env)-0.1,0)))
+EGF gb 0 VALUE={V(ctl)+0.46*V(d)}
+RG gb g 10k
+JF d g 0 J5457
+BDIFF diff 0 V=(V(d)-V(drv))/0.14
+RDE diff de 10k
+RDE2 de dec 10k
+CDE dec 0 9n
+EDE bde 0 de 0 1
+BSUM sum 0 V=V(in)+V(bde)
+RT sum t 2.2k
+CT sum t 33n
+RB t 0 10k
+EOUT wet 0 t 0 1.22
+BOUT out 0 V=V(in)+1*(V(wet)-V(in))
+
+.model J5457 NJF(VTO=-1.25 BETA=1.04m LAMBDA=30.8m CGD=3.58p CGS=3.58p PB=3.99 IS=95.6f)
+.options reltol=1e-6 abstol=1e-12 vntol=1e-8
+.control
+set wr_singlescale
+set wr_vecnames
+set numdgt=12
+tran 5u .280 .240 2.5u
+wrdata crush_r1_output.dat v(in) v(out) v(d) v(drv) v(ctl) v(env)
+quit
+.endc
+.end
