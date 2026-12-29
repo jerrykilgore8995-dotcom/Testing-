@@ -97,7 +97,12 @@ class ConsolePanel final : public juce::Component,private juce::Timer {
     using VA=juce::AudioProcessorValueTreeState;
     std::array<juce::Slider,5> knobs;
     InSwitch in;
-    juce::ToggleButton noise{"NOISE"},mix{"MIX AMP"};
+    juce::ToggleButton noise{"NOISE"};
+#if VCA_VARIANCE==3
+    juce::ToggleButton mix{"G-series"};
+#else
+    juce::ToggleButton mix{"MIX AMP"};
+#endif
     std::array<std::unique_ptr<VA::SliderAttachment>,4> attachments;
     std::unique_ptr<juce::ParameterAttachment> ratioAttachment,inAttachment;
     std::unique_ptr<VA::ButtonAttachment> nA,miA;
@@ -220,10 +225,21 @@ public:
         inAttachment=std::make_unique<juce::ParameterAttachment>(*p.parameters().getParameter("bypass"),[this](float v){in.setToggleState(v<.5f,juce::dontSendNotification);},nullptr);
         in.onClick=[this]{inAttachment->setValueAsCompleteGesture(in.getToggleState()?0.f:1.f);};inAttachment->sendInitialUpdate();
         addAndMakeVisible(noise);addAndMakeVisible(mix);
-        noise.setComponentID("noise");mix.setComponentID("mix");
-        noise.setTooltip("Circuit noise, power supply hum and hiss");mix.setTooltip("Optional console mix amplifier");
+        noise.setComponentID("noise");
+#if VCA_VARIANCE==3
+        mix.setComponentID("gseries");
+        mix.setTooltip("G-series: fixed 1% VCA pair mismatch; original timing circuit");
+#else
+        mix.setComponentID("mix");mix.setTooltip("Optional console mix amplifier");
+#endif
+        noise.setTooltip("Circuit noise, power supply hum and hiss");
         noise.setBounds(25,573,114,25);mix.setBounds(145,573,122,25);
-        nA=std::make_unique<VA::ButtonAttachment>(p.parameters(),"noise",noise);miA=std::make_unique<VA::ButtonAttachment>(p.parameters(),"mix",mix);
+        nA=std::make_unique<VA::ButtonAttachment>(p.parameters(),"noise",noise); 
+#if VCA_VARIANCE==3
+        miA=std::make_unique<VA::ButtonAttachment>(p.parameters(),"gseries",mix);
+#else
+        miA=std::make_unique<VA::ButtonAttachment>(p.parameters(),"mix",mix);
+#endif
         startTimerHz(40);
     }
     ~ConsolePanel() override{stopTimer();for(auto& k:knobs){k.onValueChange=nullptr;k.onDragStart=nullptr;k.onDragEnd=nullptr;}in.onClick=nullptr;setLookAndFeel(nullptr);}

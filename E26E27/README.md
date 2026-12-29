@@ -1,4 +1,4 @@
-# E26/E27 circuit-derived stereo compressor v0.13
+# E26/E27 circuit-derived stereo compressor v0.14
 Windows x64 VST3, six variants using the same nominal 82E26/82E27 topology:
 - Cubic: ngspice 202C nonlinear DC grid, bicubic interpolation, 2x audio oversampling, trapezoidal timing.
 - Linear: same grid, bilinear interpolation, 2x audio oversampling, backward Euler timing.
@@ -10,7 +10,7 @@ Windows x64 VST3, six variants using the same nominal 82E26/82E27 topology:
 
 - GoldCanPrimary: selected 4x model with independent 1–3% pair mismatch. See documentation/V12.md; v0.7 accepted decisions are in V07.md.
 
-v0.13 is an editor-only update to the primary Gold Can v0.12 DSP. See documentation/V13.md.
+v0.14 adds an experimental G-series fixed-1%-mismatch switch to GoldCanPrimary, replacing and disabling Mix Amp in that build. Default E mode remains the original full 1–3% engine. Comparison to the measured FX G384 is documented in V14.md and gseries_mismatch_g384_v14.csv. v0.13 was an editor-only update (V13.md).
 
 New 1.5:1 position in all six variants uses switched 120k/27k R40/R41 in the E26 ratio network, not gain scaling. Original ratios retain their settings. See documentation/V06.md.
 

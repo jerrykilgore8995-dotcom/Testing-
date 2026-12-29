@@ -1,4 +1,4 @@
-E26 Lab - Gold Can Primary 4x, v0.13
+E26 Lab - Gold Can Primary 4x, v0.14
 Four independent 202C virtual units; random 1–3% BJT pair AREA mismatch,
 seed 20261228 (24 pair differences, 1.093–2.885%, mean 1.870%).
 4x bicubic SPICE terminal table interpolation, trapezoidal timing,
@@ -30,6 +30,13 @@ v0.13: native physical-console-style editor: original two-column hardware
 control layout, grey-white fluted knobs, printed scales, black GR meter,
 and illuminated IN switch. Dedicated utility strip retains noise and mix
 amp controls. No DSP, parameter schema or latency changes from v0.12.
+v0.14: G-series switch chooses fixed 1% instead of original 1–3%
+202C pair mismatch across all four main/detector VCAs, with corresponding
+SPICE control, supply, current and noise tables, 10ms transition and
+unchanged timing circuit. Mix Amp forced off, control replaced. The
+48-point 2026 FX G384 THD agreement is 57.17% with 1%, 56.45% with 0%
+and 40.40% with existing E mode (distinct from dynamics agreement).
+This is a G-style character mode, not an actual G VCA model. See V14.md.
 This is a reduced real-time circuit-derived engine, not transistor-per-
 sample emulation of every integrated circuit. Historical capacitor types,
 device trims, ground impedance and PSU noise are not physically measured.

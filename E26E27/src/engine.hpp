@@ -12,8 +12,14 @@
 #include "vca_mismatch_table.hpp"
 #include "vca_mismatch_1pct_table.hpp"
 #include "vca_mismatch_1to3pct_table.hpp"
+#include "vca_primary_noise_rails_Matched.hpp"
+#include "vca_primary_noise_rails_OnePct.hpp"
 #include "vca_primary_noise_rails.hpp"
+#include "vca_primary_control_Matched.hpp"
+#include "vca_primary_control_OnePct.hpp"
 #include "vca_primary_control.hpp"
+#include "vca_primary_current_Matched.hpp"
+#include "vca_primary_current_OnePct.hpp"
 #include "vca_primary_current.hpp"
 #include "sidechain_circuit.hpp"
 namespace e26e27 {
@@ -26,13 +32,13 @@ inline double cubic(double a,double b,double c,double d,double t){return b+0.5*t
 // 1: bilinear tabulation at 2x, BE timing; 2: bicubic at 4x.
 struct Result{double vin,iout;};
 template<int Mode,bool Side=false,int Mismatch=0>
-Result table(double i,double ec,int unit=0){
+Result table(double i,double ec,int unit=0,int specimen=Mismatch){
     
     double u=clamp((i+imax)*(ni-1)/(2*imax),0,ni-1.);
     double v=clamp((ec-cmin)*(nc-1)/(cmax-cmin),0,nc-1.);
     int a=std::min(int(u),ni-2),b=std::min(int(v),nc-2);
     double fu=u-a,fv=v-b;
-    const auto& grid=Mismatch==3?vcaMismatch1to3PctTable[unit]:Mismatch==2?vcaMismatch1PctTable[unit]:Mismatch==1?vcaMismatchTable[unit]:(Side?vcaSideTable:vcaTable);
+    const auto& grid=specimen==3?vcaMismatch1to3PctTable[unit]:specimen==2?vcaMismatch1PctTable[unit]:specimen==1?vcaMismatchTable[unit]:(Side?vcaSideTable:vcaTable);
     auto get=[&](int y,int x,int k){return double(grid[std::clamp(y,0,nc-1)][std::clamp(x,0,ni-1)][k]);};
     auto interp=[&](int k){
         if constexpr(Mode!=1){
@@ -285,7 +291,9 @@ inline double johnson(double r,double bw){return std::sqrt(4*1.380649e-23*298.15
 template<int Mode,bool Side=false,int Mismatch=0> struct VCA {
     int unit=0;
     double vin=0,prev=0,prev2=0,drawP=0,drawN=0;
-    double step(double current,double ec,double dt,double p15,double n15,double vo){
+    struct Terminal { double vin,x,drawP,drawN,ec; };
+    Terminal solve(double current,double ec,double p15,double n15,double vo,int specimen) const{
+        double vin=0,drawP=0,drawN=0;
         if constexpr(Mismatch==3){
             // R13/R31 (909 ohms) driven from the 82E27 control output.
             // The DC EC command already includes the nominal port divider.
@@ -295,12 +303,12 @@ template<int Mode,bool Side=false,int Mismatch=0> struct VCA {
             double v=clamp((ec+.75)/.25,0.,15.);
             int i=std::min(int(u),63),j=std::min(int(v),14);
             double f=u-i,g=v-j;
-            const auto& a=primaryControl[unit];
+            const auto& a=specimen==0?primaryControlMatched[unit]:specimen==2?primaryControlOnePct[unit]:primaryControl[unit];
             auto row=[&](int k){return cubic(a[k][std::max(0,i-1)],a[k][i],a[k][i+1],a[k][std::min(64,i+2)],f);};
             double di=row(j)+(row(j+1)-row(j))*g;
             ec+=di*(909.*800./(909.+800.));
         }
-        Result q=table<Mode,Side,Mismatch>(clamp(current,-imax,imax),ec,unit);
+        Result q=table<Mode,Side,Mismatch>(clamp(current,-imax,imax),ec,unit,specimen);
         // Central differences from +/-0.1V SPICE supply sweep, 0..1V EC.
         // Small-signal rail coupling only; extrapolation beyond normal rails
         // is not supported. This produces signal dependent supply crosstalk.
@@ -317,7 +325,7 @@ template<int Mode,bool Side=false,int Mismatch=0> struct VCA {
         double ui=clamp((current+.0012)/.00015,0.,16.),ue=clamp((ec+.75)/.25,0.,15.);
         int ii=std::min(int(ui),15),ee=std::min(int(ue),14);
         double fi=ui-ii,fe=ue-ee;
-        const auto &g=Mismatch==3?voMismatch1to3Pct[unit]:Mismatch==2?voMismatch1Pct[unit]:Mismatch==1?voMismatch[unit]:(Side?vo_side:vo_main);
+        const auto &g=specimen==3?voMismatch1to3Pct[unit]:specimen==2?voMismatch1Pct[unit]:specimen==1?voMismatch[unit]:(Side?vo_side:vo_main);
         auto deriv=[&](int k){double a=g[ee][ii][k]+fi*(g[ee][ii+1][k]-g[ee][ii][k]);double b=g[ee+1][ii][k]+fi*(g[ee+1][ii+1][k]-g[ee+1][ii][k]);return a+fe*(b-a);};
         if constexpr(Mismatch==3){
             // Replace nominal rail factors with local derivatives of this specimen.
@@ -327,13 +335,13 @@ template<int Mode,bool Side=false,int Mismatch=0> struct VCA {
             int ri=std::min(int(ru),15),rj=std::min(int(re),14);
             double rf=ru-ri,rg=re-rj;
             auto rail=[&](int k){
-                const auto& t=primaryRails[unit];
+                const auto& t=specimen==0?primaryRailsMatched[unit]:specimen==2?primaryRailsOnePct[unit]:primaryRails[unit];
                 double a=t[rj][ri][k]+rf*(t[rj][ri+1][k]-t[rj][ri][k]);
                 double b=t[rj+1][ri][k]+rf*(t[rj+1][ri+1][k]-t[rj+1][ri][k]);
                 return a+rg*(b-a);
             };
             auto load=[&](int k){
-                const auto& t=primaryCurrent[unit];
+                const auto& t=specimen==0?primaryCurrentMatched[unit]:specimen==2?primaryCurrentOnePct[unit]:primaryCurrent[unit];
                 double a=t[rj][ri][k]+rf*(t[rj][ri+1][k]-t[rj][ri][k]);
                 double b=t[rj+1][ri][k]+rf*(t[rj+1][ri+1][k]-t[rj+1][ri][k]);
                 return a+rg*(b-a);
@@ -345,6 +353,23 @@ template<int Mode,bool Side=false,int Mismatch=0> struct VCA {
         double dv=clamp(vo,-.01,.01);
         vin+=deriv(0)*dv;
         x+=deriv(1)*dv;
+        return {vin,x,drawP,drawN,ec};
+    }
+    double step(double current,double ec,double dt,double p15,double n15,double vo,int specimen=Mismatch,double blend=1.){
+        Terminal q;
+        if constexpr(Mismatch==3){
+            if(blend<=0.)q=solve(current,ec,p15,n15,vo,3);
+            else if(blend>=1.)q=solve(current,ec,p15,n15,vo,specimen);
+            else{
+                q=solve(current,ec,p15,n15,vo,3);
+                const auto g=solve(current,ec,p15,n15,vo,specimen);
+                q.vin+=(g.vin-q.vin)*blend;q.x+=(g.x-q.x)*blend;
+                q.drawP+=(g.drawP-q.drawP)*blend;q.drawN+=(g.drawN-q.drawN)*blend;
+                q.ec+=(g.ec-q.ec)*blend;
+            }
+        }else q=solve(current,ec,p15,n15,vo,Mismatch);
+        vin=q.vin;drawP=q.drawP;drawN=q.drawN;ec=q.ec;
+        double x=q.x;
         double delay=(Side?(2.47e-9+1.45e-9*std::max(0.,ec)*std::max(0.,ec)):(.72e-9+.30e-9*std::max(0.,ec)*std::max(0.,ec)))/dt;
         double boost=(ec<0?1.98e-14:(Side?8.84e-15:9.69e-15)/(1+std::max(0.,ec)))/(dt*dt);
         double out=x-delay*(x-prev)-boost*(x-2*prev+prev2);
@@ -375,6 +400,7 @@ inline constexpr double cvDivider=800./(800.+909.+4.*100.);
 struct Parameters{
     double threshold=-26.,makeup=0.;int ratio=1,attack=3,release=4;
     bool bypass=false,noise=true,mix=false;
+    int vcaSpecimen=3; // 0 matched, 2 fixed 1%, 3 existing 1–3%.
 #ifdef E26_TEST_FIXED_CONTROL
     bool holdControl=false;
 #endif
@@ -432,6 +458,7 @@ template<int Mode,int Mismatch=0> class Engine{
     unsigned dryPos=0;
     ReleaseNetwork rel{4};Supply supply{};ControlStages controls{};
     int last=4;bool priming=false;
+    int cleanSpecimen=2;double specimenBlend=0.;
     std::array<double,2> traceV{},tracePrev{};double groundI=0.;
     double dt=1./88200.,gr=0,thr=0,mk=0,sideEC=0,mainEC=0,bw=44100.;
     double nv2=0,nv3=0,nv4=0,nv5=0,nvca=0,nvaIn=0,nvdIn=0,sqrtBW=0;
@@ -439,13 +466,23 @@ template<int Mode,int Mismatch=0> class Engine{
         if constexpr(Mismatch==3){
             double e=clamp((ec+.75)/.25,0.,15.);
             int k=std::min(int(e),14);
-            return sqrtBW*(primaryNoise[unit][k]+(e-k)*(primaryNoise[unit][k+1]-primaryNoise[unit][k]));
+            auto density=[&](const auto& n){return sqrtBW*(n[k]+(e-k)*(n[k+1]-n[k]));};
+            if(specimenBlend<=0.)return density(primaryNoise[unit]);
+            const auto& n=cleanSpecimen==0?primaryNoiseMatched[unit]:primaryNoiseOnePct[unit];
+            if(specimenBlend>=1.)return density(n);
+            double old=density(primaryNoise[unit]);return old+(density(n)-old)*specimenBlend;
         }else return nvca;
     }
     static constexpr double peak=8.7067;
     static constexpr double drive2=5000./5047.,drive4=15000./15047.;
     void tick(double& l,double& r,const Parameters& p){
         const double x[2]={l*peak,r*peak};
+        if constexpr(Mismatch==3){
+            bool clean=p.vcaSpecimen==0||p.vcaSpecimen==2;
+            if(clean)cleanSpecimen=p.vcaSpecimen;
+            double target=clean?1.:0.;
+            specimenBlend=priming?target:clamp(specimenBlend+clamp(target-specimenBlend,-dt/.01,dt/.01),0.,1.);
+        }
         const int ratio=std::clamp(p.ratio,0,3),rr=std::clamp(p.release,0,4);
         const double attack=attack_ohms[std::clamp(p.attack,0,5)];
         if(rr!=last){double s=rel.voltage();rel=ReleaseNetwork(rr);if constexpr(Mismatch==3)rel.configure(dt*.5,rr);rel.initial(s);last=rr;}
@@ -513,7 +550,7 @@ template<int Mode,int Mismatch=0> class Engine{
             }
             double v2=s.t2.step(i2+noise*nv2,dt,supply.p18,supply.n18,hum,0.,load2);
             double iD=(v2-s.d.vin)/94000.;
-            double d=s.d.step(iD+(p.noise && Mismatch==3?s.rng.sample()*nvdIn:0.),sideEC,dt,supply.p15,supply.n15,s.t5.vn)+(p.noise?vcaNoise(j+2,sideEC)*s.rng.sample():0.);
+            double d=s.d.step(iD+(p.noise && Mismatch==3?s.rng.sample()*nvdIn:0.),sideEC,dt,supply.p15,supply.n15,s.t5.vn,cleanSpecimen,specimenBlend)+(p.noise?vcaNoise(j+2,sideEC)*s.rng.sample():0.);
             LoadPort load5{};
             if constexpr(Mismatch==3)load5=s.dCouple.receivingLoad(s.detector.inputOffset,10000.,dt);
             double v5=s.t5.step(d+(p.noise?s.rng.sample()*nv5:0.),dt,supply.p18,supply.n18,hum5,0.,load5);
@@ -530,7 +567,7 @@ template<int Mode,int Mismatch=0> class Engine{
             }
             // Main path VCA input coupling and finite input terminal voltage.
             double ia=s.aCouple.current(v2-s.a.vin,15000.,dt);
-            double oa=s.a.step(ia+(p.noise && Mismatch==3?s.rng.sample()*nvaIn:0.),mainEC,dt,supply.p15,supply.n15,s.t3.vn)+(p.noise?vcaNoise(j,mainEC)*s.rng.sample():0.);
+            double oa=s.a.step(ia+(p.noise && Mismatch==3?s.rng.sample()*nvaIn:0.),mainEC,dt,supply.p15,supply.n15,s.t3.vn,cleanSpecimen,specimenBlend)+(p.noise?vcaNoise(j,mainEC)*s.rng.sample():0.);
             LoadPort load3{};
             if constexpr(Mismatch==3){
                 load3=s.out.receivingLoad(s.t4.vn,30100+47.*drive4,dt);
@@ -602,6 +639,7 @@ public:
     static constexpr int latencySamples(){return Mode==2?90:60;}
     void reset(double rate){
         dt=1/(rate*substeps);bw=rate*substeps/2.;gr=thr=mk=mainEC=sideEC=0;
+        cleanSpecimen=2;specimenBlend=0.;
         c={};traceV={};tracePrev={};groundI=0.;for(int j=0;j<2;++j){c[j].a.unit=j;c[j].d.unit=j+2;if constexpr(Mismatch==3){configurePrimaryTIA(c[j].t2);configurePrimaryTIA(c[j].t3);configurePrimaryTIA(c[j].t4);configurePrimaryTIA(c[j].t5,true);
             auto& a=c[j];const auto ip=pairCharge(10e-6,inputPairScale[j],j?1:-1),op=pairCharge(10e-6,outputPairScale[j],j?-1:1);
             a.in.c=ip.c;a.in.a2=ip.a2;a.in.a3=ip.a3;a.out.c=op.c;a.out.a2=op.a2;a.out.a3=op.a3;

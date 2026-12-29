@@ -19,10 +19,19 @@ class LabProcessor final : public juce::AudioProcessor {
         layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"mix",1},"Console mix amplifier",false));
         layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"noise",1},"Circuit noise",true));
         layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"bypass",1},"Bypass",false));
+#if VCA_VARIANCE==3
+        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"gseries",2},"G-series",false));
+#endif
         return layout;
     }
     float get(const char* id) const{return state.getRawParameterValue(id)->load();}
-e26e27::Parameters readParameters() const{e26e27::Parameters p;p.threshold=get("threshold");p.makeup=get("makeup");p.ratio=int(get("ratio"));p.attack=int(get("attack"));p.release=int(get("release"));p.bypass=get("bypass")>0.5f;p.noise=get("noise")>0.5f;p.mix=get("mix")>0.5f;return p;}
+e26e27::Parameters readParameters() const{e26e27::Parameters p;p.threshold=get("threshold");p.makeup=get("makeup");p.ratio=int(get("ratio"));p.attack=int(get("attack"));p.release=int(get("release"));p.bypass=get("bypass")>0.5f;p.noise=get("noise")>0.5f;// Legacy mix ID is retained for session compatibility, but does not feed DSP in the primary build.
+#if VCA_VARIANCE==3
+        p.mix=false;p.vcaSpecimen=get("gseries")>0.5f?2:3;
+#else
+        p.mix=get("mix")>0.5f;
+#endif
+        return p;}
 public:
     LabProcessor():AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true).withOutput("Output",juce::AudioChannelSet::stereo(),true)),state(*this,nullptr,"PARAMETERS",makeLayout()){}
     const juce::String getName() const override{return JucePlugin_Name;}
@@ -56,7 +65,18 @@ public:
     juce::AudioProcessorValueTreeState& parameters(){return state;}
     float gainReduction() const{return meter.load(std::memory_order_relaxed);}
     void getStateInformation(juce::MemoryBlock& dest)override{auto xml=state.copyState().createXml();copyXmlToBinary(*xml,dest);}
-    void setStateInformation(const void* bytes,int size)override{auto xml=getXmlFromBinary(bytes,size);if(xml&&xml->hasTagName(state.state.getType()))state.replaceState(juce::ValueTree::fromXml(*xml));}
+    void setStateInformation(const void* bytes,int size)override{auto xml=getXmlFromBinary(bytes,size);if(xml&&xml->hasTagName(state.state.getType())){
+        auto restored=juce::ValueTree::fromXml(*xml);
+#if VCA_VARIANCE==3
+        bool hasG=false;
+        for(auto child:restored){
+            if(child.getProperty("id").toString()=="gseries")hasG=true;
+            if(child.getProperty("id").toString()=="mix")child.setProperty("value",0.f,nullptr);
+        }
+        if(!hasG){juce::ValueTree mode("PARAM");mode.setProperty("id","gseries",nullptr);mode.setProperty("value",0.f,nullptr);restored.appendChild(mode,nullptr);}
+#endif
+        state.replaceState(restored);
+    }}
 };
 #include "console_editor.hpp"
 juce::AudioProcessorEditor* LabProcessor::createEditor(){return new LabEditor(*this);}

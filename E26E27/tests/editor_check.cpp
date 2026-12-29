@@ -1,6 +1,8 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <iostream>
 #include <cstdlib>
+#include <vector>
+#include <cmath>
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 namespace {
@@ -58,7 +60,7 @@ int main(){
     set(bypass,0);require(in->getToggleState(),"IN not inverse of bypass");
     in->setToggleState(false,juce::sendNotificationSync);require(eq(actual(bypass),1),"IN cannot turn compressor off");
     in->setToggleState(true,juce::sendNotificationSync);require(eq(actual(bypass),0),"IN cannot turn compressor on");
-    for(const auto* id:{"noise","mix"}){
+    for(const auto* id:{"noise","gseries"}){
         auto* toggle=dynamic_cast<juce::Button*>(find(*editor,id));
         require(toggle!=nullptr,"Missing utility control");
         auto& param=parameter(*p,id);
@@ -67,10 +69,38 @@ int main(){
         toggle->setToggleState(true,juce::sendNotificationSync);require(eq(actual(param),1),"Utility control not connected");
         set(param,param.convertFrom0to1(param.getDefaultValue()));
     }
-    set(ratio,3);juce::MemoryBlock state;p->getStateInformation(state);
-    set(ratio,0);p->setStateInformation(state.getData(),int(state.getSize()));
+    require(!find(*editor,"mix"),"Legacy Mix Amp control is visible");
+    auto& gseries=parameter(*p,"gseries");
+    auto& mix=parameter(*p,"mix");
+    require(eq(actual(gseries),0),"Default G-series mode must be off");
+    set(gseries,1);set(ratio,3);juce::MemoryBlock state;p->getStateInformation(state);
+    set(ratio,0);set(gseries,0);p->setStateInformation(state.getData(),int(state.getSize()));
     require(eq(actual(ratio),3)&&eq(knob->getValue(),0),"Saved 1.5:1 state not recalled");
-    set(ratio,1);
+    require(eq(actual(gseries),1)&&dynamic_cast<juce::Button*>(find(*editor,"gseries"))->getToggleState(),"G-series not recalled");
+    auto legacy=juce::AudioProcessor::getXmlFromBinary(state.getData(),int(state.getSize()));
+    for(auto* child:legacy->getChildIterator()){
+        if(child->getStringAttribute("id")=="gseries"){legacy->removeChildElement(child,true);break;}
+    }
+    for(auto* child:legacy->getChildIterator())if(child->getStringAttribute("id")=="mix")child->setAttribute("value",1.);
+    juce::MemoryBlock old;juce::AudioProcessor::copyXmlToBinary(*legacy,old);
+    p->setStateInformation(old.getData(),int(old.getSize()));
+    require(eq(actual(gseries),0)&&eq(actual(mix),0),"Old preset must restore E and force mix off");
+    set(ratio,1);set(parameter(*p,"noise"),0);
+    auto render=[&](float mode,float legacyMix){
+        set(gseries,mode);set(mix,legacyMix);p->prepareToPlay(44100,512);
+        require(p->getLatencySamples()==90,"Latency changed");
+        std::vector<float> result;juce::MidiBuffer midi;
+        for(int b=0;b<8;++b){
+            juce::AudioBuffer<float> buffer(2,512);
+            for(int i=0;i<512;++i){float sample=.35f*float(std::sin(2.*3.141592653589793*1000.*(b*512+i)/44100.));buffer.setSample(0,i,sample);buffer.setSample(1,i,sample);}
+            p->processBlock(buffer,midi);auto* ptr=buffer.getReadPointer(0);result.insert(result.end(),ptr,ptr+512);
+        }
+        return result;
+    };
+    auto e=render(0,0);require(e==render(0,1),"Legacy Mix Amp affected E DSP");
+    auto g=render(1,0);require(g==render(1,1),"Legacy Mix Amp affected G DSP");
+    require(e!=g,"G switch has no DSP effect");
+    set(gseries,0);set(mix,0);set(parameter(*p,"noise"),1);
     // A real rendered JUCE editor, rather than a mock-up. No display or audio device required.
     auto preview=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.0f);
     require(preview.isValid(),"Could not render editor");
