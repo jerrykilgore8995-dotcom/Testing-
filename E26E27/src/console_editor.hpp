@@ -1,16 +1,11 @@
 #pragma once
-// Native hardware-style editor, drawn from the physical 4000E console's centre section.
-// The DSP, host parameter IDs/ranges/choice ordering and program state are unchanged.
+// Native hardware-style editor with a separate utility settings drawer.
 #include <array>
 #include <cmath>
 
 namespace e26panel {
 constexpr int width=392;
-#if VCA_VARIANCE==3
-constexpr int height=641;
-#else
 constexpr int height=609;
-#endif
 constexpr std::array<int,4> ratioPanelToEngine{3,0,1,2};
 constexpr std::array<int,4> ratioEngineToPanel{1,2,3,0};
 constexpr float pi=juce::MathConstants<float>::pi;
@@ -110,6 +105,21 @@ class ConsolePanel final : public juce::Component,private juce::Timer {
     InSwitch in;
     juce::ToggleButton noise{"NOISE"};
 #if VCA_VARIANCE==3
+    class SettingsDrawer final : public juce::Component {
+    public:
+        SettingsDrawer(){setOpaque(true);setComponentID("settingsdrawer");}
+        void paint(juce::Graphics& g) override{
+            g.fillAll(color(0xff252723));
+            g.setColour(color(0xff85877b));g.drawRect(getLocalBounds(),1);
+            g.setColour(color(0xff4b4e46));g.drawHorizontalLine(45,12.f,float(getWidth()-12));
+            print(g,"Sidechain HPF",12,55,132,25,12.f,true);
+            print(g,"Blend",12,98,76,26,12.f,true);
+        }
+    };
+    SettingsDrawer drawer;
+    juce::TextButton settings{"Settings"};
+    juce::Slider blendSlider;
+    std::unique_ptr<VA::SliderAttachment> blendAttachment;
     juce::ToggleButton mix{"G-Series"},xlogic{"X-Logic"};
     juce::ComboBox schpf;
     std::unique_ptr<VA::ComboBoxAttachment> hpAttachment;
@@ -174,17 +184,12 @@ class ConsolePanel final : public juce::Component,private juce::Timer {
         const float left=19.5f,right=width-19.5f,top=13.5f,bottom=555.f;
         g.drawLine(left,top,right,top,1.f);g.drawLine(left,top,left,bottom,1.f);g.drawLine(right,top,right,bottom,1.f);
         g.drawLine(left,bottom,101,bottom,1.f);g.drawLine(291,bottom,right,bottom,1.f);
-        print(g,"STEREO COMPRESSOR",101,bottom-9,190,18,12.5f,true);
+        print(g,"Bus Compressor",101,bottom-9,190,18,14.f,true);
         for(const auto& d:dials)drawScale(g,d);
         // Subordinate utility strip: these are existing plug-in functions, not imitation hardware controls.
         g.setColour(color(0xff252723));g.fillRect(20,573,width-40,25);
         g.setColour(color(0xff5b5e55));g.drawHorizontalLine(573,20.f,float(width-20));
-#if VCA_VARIANCE==3
-        g.setColour(color(0xff252723));g.fillRect(20,600,width-40,29);
-        print(g,"SIDECHAIN HPF",25,602,116,25,11.f,true);
-#else
-        print(g,"E26 / E27",284,577,78,17,9.5f);
-#endif
+
     }
     void drawMeter(juce::Graphics& g){
         const juce::Rectangle<float> frame(52,29,288,145);
@@ -248,39 +253,63 @@ public:
         addAndMakeVisible(in);in.setBounds(247,459,68,68);
         inAttachment=std::make_unique<juce::ParameterAttachment>(*p.parameters().getParameter("bypass"),[this](float v){in.setToggleState(v<.5f,juce::dontSendNotification);},nullptr);
         in.onClick=[this]{inAttachment->setValueAsCompleteGesture(in.getToggleState()?0.f:1.f);};inAttachment->sendInitialUpdate();
-        addAndMakeVisible(noise);addAndMakeVisible(mix);
         noise.setComponentID("noise");
+        noise.setTooltip("Circuit noise, power supply hum and hiss");
 #if VCA_VARIANCE==3
+        addChildComponent(drawer);drawer.setBounds(20,424,width-40,143);drawer.setVisible(false);
+        addAndMakeVisible(settings);settings.setComponentID("settings");
+        settings.setTitle("Extra settings");settings.setTooltip("Show or hide voicing, noise, sidechain filter and parallel blend");
+        settings.setBounds(20,573,width-40,25);settings.setClickingTogglesState(true);
+        settings.setColour(juce::TextButton::buttonColourId,color(0xff252723));
+        settings.setColour(juce::TextButton::buttonOnColourId,color(0xff494c43));
+        settings.setColour(juce::TextButton::textColourOffId,ink);
+        settings.setColour(juce::TextButton::textColourOnId,ink);
+        settings.setButtonText(juce::String::fromUTF8("Settings  \xe2\x96\xbc"));
+        settings.onClick=[this]{
+            const bool open=settings.getToggleState();drawer.setVisible(open);
+            if(open)drawer.toFront(false);
+            settings.setButtonText(juce::String::fromUTF8(open?"Settings  \xe2\x96\xb2":"Settings  \xe2\x96\xbc"));
+        };
+        drawer.addAndMakeVisible(noise);drawer.addAndMakeVisible(mix);drawer.addAndMakeVisible(xlogic);
+        noise.setBounds(246,10,94,26);mix.setBounds(12,10,110,26);xlogic.setBounds(130,10,105,26);
         mix.setComponentID("gseries");
         mix.setTooltip("G-Series: fixed 1% VCA pair mismatch; original timing circuit");
-        addAndMakeVisible(xlogic);xlogic.setComponentID("xlogic");
+        xlogic.setComponentID("xlogic");
         xlogic.setTooltip("X-Logic: single trimmed THAT2181A per VCA, matched low-loss signal caps");
-        xlogic.setBounds(265,573,100,25);
-#else
-        mix.setComponentID("mix");mix.setTooltip("Optional console mix amplifier");
-#endif
-        noise.setTooltip("Circuit noise, power supply hum and hiss");
-        noise.setBounds(25,573,114,25);mix.setBounds(145,573,115,25);
-        nA=std::make_unique<VA::ButtonAttachment>(p.parameters(),"noise",noise); 
-#if VCA_VARIANCE==3
-        addAndMakeVisible(schpf);schpf.setComponentID("schpf");schpf.setTitle("Sidechain high-pass filter");
+        drawer.addAndMakeVisible(schpf);schpf.setComponentID("schpf");schpf.setTitle("Sidechain high-pass filter");
         schpf.setTooltip("Switches a modeled film capacitor in series with C18 before the rectifier");
         schpf.addItemList(juce::StringArray{"Off","60 Hz","100 Hz","150 Hz"},1);
-        schpf.setBounds(145,602,105,25);
+        schpf.setBounds(165,55,174,26);
         hpAttachment=std::make_unique<VA::ComboBoxAttachment>(p.parameters(),"schpf",schpf);
+        drawer.addAndMakeVisible(blendSlider);blendSlider.setComponentID("blend");blendSlider.setTitle("Blend");
+        blendSlider.setTooltip("0% phase-aligned uncompressed reference; 100% processed compressor output");
+        blendSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+        blendSlider.setTextBoxStyle(juce::Slider::TextBoxRight,false,62,24);
+        blendSlider.setColour(juce::Slider::trackColourId,color(0xffada58d));
+        blendSlider.setColour(juce::Slider::thumbColourId,color(0xffe3d7bb));
+        blendSlider.setColour(juce::Slider::textBoxTextColourId,ink);
+        blendSlider.setColour(juce::Slider::textBoxBackgroundColourId,color(0xff222420));
+        blendSlider.setColour(juce::Slider::textBoxOutlineColourId,color(0xff777970));
+        blendSlider.setTextValueSuffix("%");blendSlider.setDoubleClickReturnValue(true,100.);
+        blendSlider.setBounds(99,93,240,36);
+        blendAttachment=std::make_unique<VA::SliderAttachment>(p.parameters(),"blend",blendSlider);
         gAttachment=std::make_unique<juce::ParameterAttachment>(*p.parameters().getParameter("gseries"),[this](float v){gRequested=v>.5f;syncModeButtons();},nullptr);
         xAttachment=std::make_unique<juce::ParameterAttachment>(*p.parameters().getParameter("xlogic"),[this](float v){xRequested=v>.5f;syncModeButtons();},nullptr);
         mix.onClick=[this]{bool on=mix.getToggleState();if(on)xAttachment->setValueAsCompleteGesture(0.f);gAttachment->setValueAsCompleteGesture(on?1.f:0.f);syncModeButtons();};
         xlogic.onClick=[this]{bool on=xlogic.getToggleState();if(on)gAttachment->setValueAsCompleteGesture(0.f);xAttachment->setValueAsCompleteGesture(on?1.f:0.f);syncModeButtons();};
         gAttachment->sendInitialUpdate();xAttachment->sendInitialUpdate();
 #else
+        addAndMakeVisible(noise);addAndMakeVisible(mix);
+        noise.setBounds(25,573,114,25);mix.setBounds(145,573,115,25);
+        mix.setComponentID("mix");mix.setTooltip("Optional console mix amplifier");
         miA=std::make_unique<VA::ButtonAttachment>(p.parameters(),"mix",mix);
 #endif
+        nA=std::make_unique<VA::ButtonAttachment>(p.parameters(),"noise",noise);
         startTimerHz(40);
     }
     ~ConsolePanel() override{stopTimer();for(auto& k:knobs){k.onValueChange=nullptr;k.onDragStart=nullptr;k.onDragEnd=nullptr;}in.onClick=nullptr;
 #if VCA_VARIANCE==3
-        mix.onClick=nullptr;xlogic.onClick=nullptr;
+        settings.onClick=nullptr;mix.onClick=nullptr;xlogic.onClick=nullptr;
 #endif
         setLookAndFeel(nullptr);}
     void paint(juce::Graphics& g) override{g.drawImageAt(face,0,0);drawMeter(g);}

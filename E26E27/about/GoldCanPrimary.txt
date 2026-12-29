@@ -1,4 +1,4 @@
-E26 Lab - Gold Can Primary 4x, v0.14
+Bus Compressor, v0.17 (primary 4x model)
 Four independent 202C virtual units; random 1–3% BJT pair AREA mismatch,
 seed 20261228 (24 pair differences, 1.093–2.885%, mean 1.870%).
 4x bicubic SPICE terminal table interpolation, trapezoidal timing,
@@ -37,6 +37,11 @@ unchanged timing circuit. Mix Amp forced off, control replaced. The
 48-point 2026 FX G384 THD agreement is 57.17% with 1%, 56.45% with 0%
 and 40.40% with existing E mode (distinct from dynamics agreement).
 This is a G-style character mode, not an actual G VCA model. See V14.md.
+v0.15: X-Logic single trimmed 2181A mode and matched low-loss caps.
+v0.16: modeled selectable film sidechain HPF (Off/60/100/150 Hz).
+v0.17: settings drawer and phase-aligned linear dry/wet Blend, default 100%.
+No change to the existing 100% wet circuit, timing, or 90-sample latency.
+0% is a phase-matched uncompressed reference, not the raw bypass.
 This is a reduced real-time circuit-derived engine, not transistor-per-
 sample emulation of every integrated circuit. Historical capacitor types,
 device trims, ground impedance and PSU noise are not physically measured.

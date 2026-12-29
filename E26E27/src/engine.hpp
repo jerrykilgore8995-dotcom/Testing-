@@ -577,7 +577,7 @@ inline double ratioDrive(double rectified,int ratio,double supply=12.){
 }
 inline constexpr double cvDivider=800./(800.+909.+4.*100.);
 struct Parameters{
-    double threshold=-26.,makeup=0.;int ratio=1,attack=3,release=4;
+    double threshold=-26.,makeup=0.,blend=1.;int ratio=1,attack=3,release=4;
     bool bypass=false,noise=true,mix=false;
     int sidechainHPF=0; // 0 off, 1 60Hz, 2 100Hz, 3 150Hz.
     int vcaSpecimen=3; // 0 matched, 2 fixed 1%, 3 existing 1–3%, 4 single trimmed 2181A.
@@ -623,6 +623,9 @@ template<int Mode,int Mismatch=0> class Engine{
         Cap in{5e-6,1.6,0,4.4e-6},aCouple{2.2e-6,1.5,1.2e-4,1.75e-5},
             out{5e-6,1.6,0,4.4e-6};
         Cap cleanIn{},cleanA{},cleanOut{};
+        // Linear companion of the audio path, independent of gain control.
+        Cap dryIn{},dryA{},dryOut{},dryCleanIn{},dryCleanA{},dryCleanOut{};
+        RC dryLP2{},dryLP3{},dryLP4{},dryBandwidth{};
         DetectorCoupling detectorCouple{};
         TIA t2=ne5534(30100,33e-12,1/(1./15000+1./94000)),
             t3=ne5534(15000,22e-12,1/(1./15000+1./30100)),
@@ -638,6 +641,7 @@ template<int Mode,int Mismatch=0> class Engine{
     std::array<Halfband,2> up{},down{},up2{},down2{};
     std::array<std::array<float,90>,2> dry{};
     unsigned dryPos=0;
+    double blendWet=1.;
     ReleaseNetwork rel{4};Supply supply{};ControlStages controls{};
     int last=4;bool priming=false;
     VcaWeights weights{1.,0.,0.,0.},startWeights{1.,0.,0.,0.};
@@ -663,6 +667,29 @@ template<int Mode,int Mismatch=0> class Engine{
         if(w<=0.)return a.current(v,r,dt);if(w>=1.)return b.current(v,r,dt);
         double x=a.current(v,r,dt);return x+(b.current(v,r,dt)-x)*w;
     }
+    static double dryCap(Cap& a,double source,double r,double dt){
+        const auto p=filmPort(a,dt);
+        const double i=(source-p.e)/(r+p.z);
+        commitFilm(a,p,i);return i*r;
+    }
+    static double dryCap(Cap& a,Cap& b,double w,double source,double r,double dt){
+        if(w<=0.)return dryCap(a,source,r,dt);
+        if(w>=1.)return dryCap(b,source,r,dt);
+        double v=dryCap(a,source,r,dt);return v+(dryCap(b,source,r,dt)-v)*w;
+    }
+    double dryReference(Channel& s,double v,double w){
+        // Three coupling networks and their physical feedback RCs.
+        // No detector, gain reduction, makeup, saturation, hum or noise.
+        // Both branches share the same oversampling and output decimator.
+        v=dryCap(s.dryIn,s.dryCleanIn,w,v,30100+47.*drive2,dt);
+        v=s.dryLP2.low(v,dt,s.t2.rf*s.t2.cf);
+        v=dryCap(s.dryA,s.dryCleanA,w,v,15000.,dt);
+        v=s.dryLP3.low(v,dt,s.t3.rf*s.t3.cf);
+        v=dryCap(s.dryOut,s.dryCleanOut,w,v,30100+47.*drive4,dt);
+        v=s.dryLP4.low(v,dt,s.t4.rf*s.t4.cf);
+        // Residual finite closed-loop amplifier bandwidth (aggregate, fitted to small-signal wet phase).
+        return s.dryBandwidth.low(v,dt,0.08e-6)/peak;
+    }
     static LoadPort capLoad(const Cap& a,const Cap& b,double w,double v,double r,double dt){
         if(w<=0.)return a.receivingLoad(v,r,dt);if(w>=1.)return b.receivingLoad(v,r,dt);
         auto x=a.receivingLoad(v,r,dt),y=b.receivingLoad(v,r,dt);
@@ -684,8 +711,8 @@ template<int Mode,int Mismatch=0> class Engine{
             auto& a=c[j];
             if(!priming){
                 a.detectorCouple.adoptVoice(old,x,hpfWeights);
-                if(old==0.){a.cleanIn.adoptState(a.in);a.cleanA.adoptState(a.aCouple);a.cleanOut.adoptState(a.out);}
-                if(old==1.){a.in.adoptState(a.cleanIn);a.aCouple.adoptState(a.cleanA);a.out.adoptState(a.cleanOut);}
+                if(old==0.){a.cleanIn.adoptState(a.in);a.cleanA.adoptState(a.aCouple);a.cleanOut.adoptState(a.out);a.dryCleanIn.adoptState(a.dryIn);a.dryCleanA.adoptState(a.dryA);a.dryCleanOut.adoptState(a.dryOut);}
+                if(old==1.){a.in.adoptState(a.cleanIn);a.aCouple.adoptState(a.cleanA);a.out.adoptState(a.cleanOut);a.dryIn.adoptState(a.dryCleanIn);a.dryA.adoptState(a.dryCleanA);a.dryOut.adoptState(a.dryCleanOut);}
             }
             auto cf=[x](double base,double scale){return x==0.?base*scale:x==1.?base:base*(scale+(1.-scale)*x);};
             a.t2.cf=cf(33e-12,c7Scale[j]);a.t3.cf=cf(22e-12,c10Scale[j]);
@@ -712,6 +739,14 @@ template<int Mode,int Mismatch=0> class Engine{
         const double x[2]={l*peak,r*peak};
         if constexpr(Mismatch==3){updateHPF(p.sidechainHPF);updateVoicing(p.vcaSpecimen);}
         const double xWeight=Mismatch==3?weights[3]:0.;
+        double reference[2]{};
+        if constexpr(Mismatch==3){
+            const double target=clamp(p.blend,0.,1.);
+            // Ten millisecond bounded ramp, exact endpoints.
+            if(priming)blendWet=target;
+            else blendWet+=clamp(target-blendWet,-dt/.01,dt/.01);
+            for(int j=0;j<2;++j)reference[j]=dryReference(c[j],x[j],xWeight);
+        }
         const int ratio=std::clamp(p.ratio,0,3),rr=std::clamp(p.release,0,4);
         const double attack=attack_ohms[std::clamp(p.attack,0,5)];
         if(rr!=last){double s=rel.voltage();rel=ReleaseNetwork(rr);if constexpr(Mismatch==3)rel.configure(dt*.5,rr);rel.initial(s);last=rr;}
@@ -861,7 +896,12 @@ template<int Mode,int Mismatch=0> class Engine{
             mainEC+=(target-mainEC)*dt/(dt+100.*100e-9);
         }
         gr=cv*cvDivider*20.;
-        if constexpr(Mismatch==3)supply.step(dt,pLoad,nLoad,p.noise,vcP,vcN);else supply.step(dt,pLoad,nLoad,p.noise);
+        if constexpr(Mismatch==3){
+            supply.step(dt,pLoad,nLoad,p.noise,vcP,vcN);
+            // Exact legacy wet output at 100%; never feed blend into detector.
+            if(blendWet<=0.){l=reference[0];r=reference[1];}
+            else if(blendWet<1.){l=reference[0]+(l-reference[0])*blendWet;r=reference[1]+(r-reference[1])*blendWet;}
+        }else supply.step(dt,pLoad,nLoad,p.noise);
     }
 public:
     static constexpr int substeps=Mode==2?4:2;
@@ -869,7 +909,7 @@ public:
     void reset(double rate){
         dt=1/(rate*substeps);bw=rate*substeps/2.;gr=thr=mk=mainEC=sideEC=0;
         weights={1.,0.,0.,0.};startWeights=weights;targetMode=0;transition=1.;
-        hpfWeights={1.,0.,0.,0.};hpfStart=hpfWeights;hpfTarget=0;hpfTransition=1.;
+        hpfWeights={1.,0.,0.,0.};hpfStart=hpfWeights;hpfTarget=0;hpfTransition=1.;blendWet=1.;
         c={};traceV={};tracePrev={};groundI=0.;for(int j=0;j<2;++j){c[j].a.unit=j;c[j].d.unit=j+2;if constexpr(Mismatch==3){configurePrimaryTIA(c[j].t2);configurePrimaryTIA(c[j].t3);configurePrimaryTIA(c[j].t4);configurePrimaryTIA(c[j].t5,true);
             auto& a=c[j];const auto ip=pairCharge(10e-6,inputPairScale[j],j?1:-1),op=pairCharge(10e-6,outputPairScale[j],j?-1:1);
             a.in.c=ip.c;a.in.a2=ip.a2;a.in.a3=ip.a3;a.out.c=op.c;a.out.a2=op.a2;a.out.a3=op.a3;
@@ -878,7 +918,11 @@ public:
             a.in.configure(0,dt);a.aCouple.configure(0,dt);
             a.out.configure(0,dt);a.detector.setup(dt);
             auto clean=[&](Cap& p,double cap,double esr){p=Cap{};p.c=cap;p.esr=esr;p.physical=true;p.da.configure(cap,2,dt);};
-            clean(a.cleanIn,5e-6,.1);clean(a.cleanOut,5e-6,.1);clean(a.cleanA,2.2e-6,.2);}}c[1].rng.state=0x98f172b1;rel=ReleaseNetwork(4);if constexpr(Mismatch==3)rel.configure(dt*.5,4);last=4;supply={};if constexpr(Mismatch==3)controls.setup(dt);
+            clean(a.cleanIn,5e-6,.1);clean(a.cleanOut,5e-6,.1);clean(a.cleanA,2.2e-6,.2);
+            auto linear=[](Cap& to,const Cap& from){to=from;to.a2=to.a3=0.;to.ta=false;};
+            linear(a.dryIn,a.in);linear(a.dryA,a.aCouple);linear(a.dryOut,a.out);
+            linear(a.dryCleanIn,a.cleanIn);linear(a.dryCleanA,a.cleanA);linear(a.dryCleanOut,a.cleanOut);
+        }}c[1].rng.state=0x98f172b1;rel=ReleaseNetwork(4);if constexpr(Mismatch==3)rel.configure(dt*.5,4);last=4;supply={};if constexpr(Mismatch==3)controls.setup(dt);
         for(auto& f:up)f.setup();for(auto& f:down)f.setup();for(auto& f:up2)f.setup();for(auto& f:down2)f.setup();dry={};dryPos=0;
         nv2=std::hypot(johnson(30100,bw),4e-9*std::sqrt(bw))/30100;
         nv3=std::hypot(johnson(15000,bw)/15000,.6e-12*std::sqrt(bw));
