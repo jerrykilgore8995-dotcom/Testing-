@@ -5,7 +5,12 @@
 #include <cmath>
 
 namespace e26panel {
-constexpr int width=392, height=609;
+constexpr int width=392;
+#if VCA_VARIANCE==3
+constexpr int height=641;
+#else
+constexpr int height=609;
+#endif
 constexpr std::array<int,4> ratioPanelToEngine{3,0,1,2};
 constexpr std::array<int,4> ratioEngineToPanel{1,2,3,0};
 constexpr float pi=juce::MathConstants<float>::pi;
@@ -36,6 +41,12 @@ public:
         setColour(juce::ToggleButton::textColourId,ink);
         setColour(juce::ToggleButton::tickColourId,color(0xffe3d7bb));
         setColour(juce::ToggleButton::tickDisabledColourId,color(0xff595951));
+        setColour(juce::ComboBox::backgroundColourId,color(0xff222420));
+        setColour(juce::ComboBox::outlineColourId,color(0xff777970));
+        setColour(juce::ComboBox::textColourId,ink);
+        setColour(juce::ComboBox::arrowColourId,ink);
+        setColour(juce::PopupMenu::backgroundColourId,color(0xff252723));
+        setColour(juce::PopupMenu::textColourId,ink);
     }
     void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,
                           float start,float end,juce::Slider& slider) override {
@@ -99,7 +110,9 @@ class ConsolePanel final : public juce::Component,private juce::Timer {
     InSwitch in;
     juce::ToggleButton noise{"NOISE"};
 #if VCA_VARIANCE==3
-    juce::ToggleButton mix{"G-series"},xlogic{"X-Logic"};
+    juce::ToggleButton mix{"G-Series"},xlogic{"X-Logic"};
+    juce::ComboBox schpf;
+    std::unique_ptr<VA::ComboBoxAttachment> hpAttachment;
     std::unique_ptr<juce::ParameterAttachment> gAttachment,xAttachment;
     bool gRequested=false,xRequested=false;
     void syncModeButtons(){
@@ -166,7 +179,10 @@ class ConsolePanel final : public juce::Component,private juce::Timer {
         // Subordinate utility strip: these are existing plug-in functions, not imitation hardware controls.
         g.setColour(color(0xff252723));g.fillRect(20,573,width-40,25);
         g.setColour(color(0xff5b5e55));g.drawHorizontalLine(573,20.f,float(width-20));
-#if VCA_VARIANCE!=3
+#if VCA_VARIANCE==3
+        g.setColour(color(0xff252723));g.fillRect(20,600,width-40,29);
+        print(g,"SIDECHAIN HPF",25,602,116,25,11.f,true);
+#else
         print(g,"E26 / E27",284,577,78,17,9.5f);
 #endif
     }
@@ -236,7 +252,7 @@ public:
         noise.setComponentID("noise");
 #if VCA_VARIANCE==3
         mix.setComponentID("gseries");
-        mix.setTooltip("G-series: fixed 1% VCA pair mismatch; original timing circuit");
+        mix.setTooltip("G-Series: fixed 1% VCA pair mismatch; original timing circuit");
         addAndMakeVisible(xlogic);xlogic.setComponentID("xlogic");
         xlogic.setTooltip("X-Logic: single trimmed THAT2181A per VCA, matched low-loss signal caps");
         xlogic.setBounds(265,573,100,25);
@@ -247,6 +263,11 @@ public:
         noise.setBounds(25,573,114,25);mix.setBounds(145,573,115,25);
         nA=std::make_unique<VA::ButtonAttachment>(p.parameters(),"noise",noise); 
 #if VCA_VARIANCE==3
+        addAndMakeVisible(schpf);schpf.setComponentID("schpf");schpf.setTitle("Sidechain high-pass filter");
+        schpf.setTooltip("Switches a modeled film capacitor in series with C18 before the rectifier");
+        schpf.addItemList(juce::StringArray{"Off","60 Hz","100 Hz","150 Hz"},1);
+        schpf.setBounds(145,602,105,25);
+        hpAttachment=std::make_unique<VA::ComboBoxAttachment>(p.parameters(),"schpf",schpf);
         gAttachment=std::make_unique<juce::ParameterAttachment>(*p.parameters().getParameter("gseries"),[this](float v){gRequested=v>.5f;syncModeButtons();},nullptr);
         xAttachment=std::make_unique<juce::ParameterAttachment>(*p.parameters().getParameter("xlogic"),[this](float v){xRequested=v>.5f;syncModeButtons();},nullptr);
         mix.onClick=[this]{bool on=mix.getToggleState();if(on)xAttachment->setValueAsCompleteGesture(0.f);gAttachment->setValueAsCompleteGesture(on?1.f:0.f);syncModeButtons();};
@@ -271,7 +292,7 @@ class LabEditor final : public juce::AudioProcessorEditor {
 public:
     explicit LabEditor(LabProcessor& p):AudioProcessorEditor(p),panel(p){
         addAndMakeVisible(panel);setResizable(true,true);
-        setResizeLimits(314,488,784,1218);
+        setResizeLimits(314,juce::roundToInt(e26panel::height*.8),784,e26panel::height*2);
         if(auto* c=getConstrainer())c->setFixedAspectRatio(double(e26panel::width)/double(e26panel::height));
         setSize(e26panel::width,e26panel::height);
     }

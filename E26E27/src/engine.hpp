@@ -123,6 +123,126 @@ struct Cap {
     }
 };
 
+// WIMA MKP 2 polypropylene-family reference, 20 C. Published data:
+// DA 0.05%, Rins >100 Gohm, tan(delta) <=5e-4 at 1k and <=8e-4 at 10k.
+// The manufacturer does not publish a nonlinear charge curve; voltage
+// coefficient is described as negligible. Keep the film charge linear,
+// model finite losses, and do not invent harmonic generation.
+inline Cap mkpSidechainCap(double c,double dt){
+    Cap a{};a.c=c;a.physical=true;
+    constexpr double pi=3.14159265358979323846;
+    constexpr double w1=2*pi*1000,w10=2*pi*10000;
+    a.esr=.00045/(w10*c);
+    a.lossTau=1./(2*pi*1500.);
+    const double x=w1*a.lossTau;
+    a.lossR=.00032*(1.+x*x)/(w1*c);
+    a.lossZ=a.lossR/(1.+2*a.lossTau/dt);
+    a.lossG=(2*a.lossTau/dt-1.)/(1.+2*a.lossTau/dt);
+    a.da.leak=1./(2.e11);
+    // Distribute the 0.05% soakage over passive relaxation branches;
+    // individual time constants are estimates, not measured WIMA data.
+    constexpr double fractions[]{.00015,.00010,.00025},taus[]{.001,.1,100.};
+    for(int j=0;j<3;++j){auto& b=a.da.cells[j];b.c=c*fractions[j];b.tau=taus[j];}
+    a.da.setDt(dt);
+    return a;
+}
+// Exact trapezoidal Thevenin companion of a *linear* physical film cap.
+// Series C18 remains its own implicit nonlinear charge solve. The same
+// branch current passes through both, including ESR and relaxation loss.
+struct FilmPort {double z,e,k,g,h,lossH;};
+inline FilmPort filmPort(const Cap& a,double dt){
+    const double k=2./dt,g=a.da.conductance(),h=a.da.history();
+    const double lossH=a.lossG*a.lossV+a.lossZ*a.lossI;
+    const double z0=1./(k*a.c+g);
+    return {z0+a.esr+a.lossZ,(k*a.c*a.v+a.ic+h)*z0+lossH,k,g,h,lossH};
+}
+inline void commitFilm(Cap& a,const FilmPort& p,double i){
+    const double w=(i+p.k*a.c*a.v+a.ic+p.h)/(p.k*a.c+p.g);
+    a.ic=p.k*a.c*(w-a.v)-a.ic;a.v=w;
+    a.da.commit(w);a.lossV=p.lossH+a.lossZ*i;a.lossI=i;
+}
+inline LoadPort detectorSeriesLoad(const Cap& c18,const Cap& f,bool on,double recv,double r,double dt){
+    if(!on)return c18.receivingLoad(recv,r,dt);
+    const auto p=filmPort(f,dt);
+    return c18.receivingLoad(recv+p.e,r+p.z,dt);
+}
+inline double detectorSeriesCurrent(Cap& c18,Cap& f,bool on,double source,double r,double dt){
+    if(!on)return c18.current(source,r,dt);
+    const auto p=filmPort(f,dt);
+    const double i=c18.current(source-p.e,r+p.z,dt);
+    commitFilm(f,p,i);return i;
+}
+inline constexpr double detectorHpfCaps[]{0.,270e-9,160e-9,110e-9};
+struct DetectorCoupling {
+    struct Branch{
+        Cap vintage{6.8e-6,1.2,1.2e-3,1.75e-4},modern{},vintageFilm{},modernFilm{};
+    };
+    std::array<Branch,4> b{};
+    void setup(int ch,double dt){
+        auto& a=b[0];
+        a.vintage.c*=c18Scale[ch];a.vintage.configure(1,dt);
+        a.modern=Cap{};a.modern.c=6.8e-6;a.modern.esr=.15;a.modern.physical=true;a.modern.da.configure(a.modern.c,2,dt);
+        for(int k=1;k<4;++k){
+            b[k].vintage=a.vintage;b[k].modern=a.modern;
+            b[k].vintageFilm=mkpSidechainCap(detectorHpfCaps[k],dt);
+            b[k].modernFilm=b[k].vintageFilm;
+        }
+    }
+    // Seed a newly active switch branch from the current charge voltages;
+    // a short transition then interpolates two physical terminal solves.
+    // This is pop suppression, not a literal model of a relay's charge
+    // injection. Preserve the C18 state and gain-control envelope.
+    void seed(int dst,int src,double dt){
+        if(dst==src)return;
+        auto& a=b[dst];const auto& z=b[src];
+        a.vintage=z.vintage;a.modern=z.modern;
+        auto init=[&](Cap& c,Cap& f,const Cap& oldF){
+            if(dst==0 && src!=0){
+                c.v+=oldF.v;c.da.initial(c.v); // preserve total series voltage
+            }else if(dst!=0){
+                f=mkpSidechainCap(detectorHpfCaps[dst],dt);
+                if(src!=0)f.adoptState(oldF);
+                else f.ic=c.ic; // zero film voltage; consistent initial current
+            }
+        };
+        init(a.vintage,a.vintageFilm,z.vintageFilm);
+        init(a.modern,a.modernFilm,z.modernFilm);
+    }
+    void adoptVoice(double old,double next,const std::array<double,4>& hp){
+        if(old==next)return;
+        for(int k=0;k<4;++k)if(hp[k]>0.){
+            auto& a=b[k];
+            if(old==0.){a.modern.adoptState(a.vintage);if(k)a.modernFilm=a.vintageFilm;}
+            if(old==1.){a.vintage.adoptState(a.modern);if(k)a.vintageFilm=a.modernFilm;}
+        }
+    }
+    LoadPort load(const std::array<double,4>& hp,double x,double recv,double r,double dt) const{
+        auto endpoint=[&](int k){
+            const auto& a=b[k];
+            if(x<=0.)return detectorSeriesLoad(a.vintage,a.vintageFilm,k!=0,recv,r,dt);
+            if(x>=1.)return detectorSeriesLoad(a.modern,a.modernFilm,k!=0,recv,r,dt);
+            auto v=detectorSeriesLoad(a.vintage,a.vintageFilm,k!=0,recv,r,dt);
+            auto m=detectorSeriesLoad(a.modern,a.modernFilm,k!=0,recv,r,dt);
+            return LoadPort{v.g+(m.g-v.g)*x,v.h+(m.h-v.h)*x};
+        };
+        LoadPort sum{0.,0.};
+        for(int k=0;k<4;++k){if(hp[k]==1.)return endpoint(k);if(hp[k]>0.){auto p=endpoint(k);sum.g+=hp[k]*p.g;sum.h+=hp[k]*p.h;}}
+        return sum;
+    }
+    double current(const std::array<double,4>& hp,double x,double src,double r,double dt){
+        auto endpoint=[&](int k){
+            auto& a=b[k];
+            if(x<=0.)return detectorSeriesCurrent(a.vintage,a.vintageFilm,k!=0,src,r,dt);
+            if(x>=1.)return detectorSeriesCurrent(a.modern,a.modernFilm,k!=0,src,r,dt);
+            double v=detectorSeriesCurrent(a.vintage,a.vintageFilm,k!=0,src,r,dt);
+            return v+(detectorSeriesCurrent(a.modern,a.modernFilm,k!=0,src,r,dt)-v)*x;
+        };
+        double sum=0.;
+        for(int k=0;k<4;++k){if(hp[k]==1.)return endpoint(k);if(hp[k]>0.)sum+=hp[k]*endpoint(k);}
+        return sum;
+    }
+};
+
 // Dominant-pole reduction of the named opamp with feedback impedance,
 // finite output resistance, external load, input differential-pair
 // transconductance, slew and output swing/current limits. NE5534 values
@@ -459,6 +579,7 @@ inline constexpr double cvDivider=800./(800.+909.+4.*100.);
 struct Parameters{
     double threshold=-26.,makeup=0.;int ratio=1,attack=3,release=4;
     bool bypass=false,noise=true,mix=false;
+    int sidechainHPF=0; // 0 off, 1 60Hz, 2 100Hz, 3 150Hz.
     int vcaSpecimen=3; // 0 matched, 2 fixed 1%, 3 existing 1–3%, 4 single trimmed 2181A.
 #ifdef E26_TEST_FIXED_CONTROL
     bool holdControl=false;
@@ -500,8 +621,9 @@ template<int Mode,int Mismatch=0> class Engine{
         // Patch receiver and transmitter: matched reverse-series 10uF pair;
         // actual 30.1k/33p feedback, 47-ohm driver and shunt termination.
         Cap in{5e-6,1.6,0,4.4e-6},aCouple{2.2e-6,1.5,1.2e-4,1.75e-5},
-            dCouple{6.8e-6,1.2,1.2e-3,1.75e-4},out{5e-6,1.6,0,4.4e-6};
-        Cap cleanIn{},cleanA{},cleanD{},cleanOut{};
+            out{5e-6,1.6,0,4.4e-6};
+        Cap cleanIn{},cleanA{},cleanOut{};
+        DetectorCoupling detectorCouple{};
         TIA t2=ne5534(30100,33e-12,1/(1./15000+1./94000)),
             t3=ne5534(15000,22e-12,1/(1./15000+1./30100)),
             t4=ne5534(30100,33e-12,10010),
@@ -520,6 +642,23 @@ template<int Mode,int Mismatch=0> class Engine{
     int last=4;bool priming=false;
     VcaWeights weights{1.,0.,0.,0.},startWeights{1.,0.,0.,0.};
     int targetMode=0;double transition=1.;
+    std::array<double,4> hpfWeights{1.,0.,0.,0.},hpfStart{1.,0.,0.,0.};
+    int hpfTarget=0;double hpfTransition=1.;
+    void updateHPF(int selection){
+        const int desired=std::clamp(selection,0,3);
+        if(priming){hpfWeights={};hpfWeights[desired]=1.;hpfTarget=desired;hpfTransition=1.;return;}
+        if(hpfTarget!=desired){
+            if(hpfWeights[desired]==0.){
+                int src=int(std::max_element(hpfWeights.begin(),hpfWeights.end())-hpfWeights.begin());
+                for(auto& a:c)a.detectorCouple.seed(desired,src,dt);
+            }
+            hpfStart=hpfWeights;hpfTarget=desired;hpfTransition=0.;
+        }
+        if(hpfTransition<1.){
+            hpfTransition=std::min(1.,hpfTransition+dt/.01);
+            for(int k=0;k<4;++k)hpfWeights[k]=(1.-hpfTransition)*hpfStart[k]+(k==hpfTarget?hpfTransition:0.);
+        }
+    }
     static double capCurrent(Cap& a,Cap& b,double w,double v,double r,double dt){
         if(w<=0.)return a.current(v,r,dt);if(w>=1.)return b.current(v,r,dt);
         double x=a.current(v,r,dt);return x+(b.current(v,r,dt)-x)*w;
@@ -544,8 +683,9 @@ template<int Mode,int Mismatch=0> class Engine{
         for(int j=0;j<2;++j){
             auto& a=c[j];
             if(!priming){
-                if(old==0.){a.cleanIn.adoptState(a.in);a.cleanA.adoptState(a.aCouple);a.cleanD.adoptState(a.dCouple);a.cleanOut.adoptState(a.out);}
-                if(old==1.){a.in.adoptState(a.cleanIn);a.aCouple.adoptState(a.cleanA);a.dCouple.adoptState(a.cleanD);a.out.adoptState(a.cleanOut);}
+                a.detectorCouple.adoptVoice(old,x,hpfWeights);
+                if(old==0.){a.cleanIn.adoptState(a.in);a.cleanA.adoptState(a.aCouple);a.cleanOut.adoptState(a.out);}
+                if(old==1.){a.in.adoptState(a.cleanIn);a.aCouple.adoptState(a.cleanA);a.out.adoptState(a.cleanOut);}
             }
             auto cf=[x](double base,double scale){return x==0.?base*scale:x==1.?base:base*(scale+(1.-scale)*x);};
             a.t2.cf=cf(33e-12,c7Scale[j]);a.t3.cf=cf(22e-12,c10Scale[j]);
@@ -570,7 +710,7 @@ template<int Mode,int Mismatch=0> class Engine{
     static constexpr double drive2=5000./5047.,drive4=15000./15047.;
     void tick(double& l,double& r,const Parameters& p){
         const double x[2]={l*peak,r*peak};
-        if constexpr(Mismatch==3)updateVoicing(p.vcaSpecimen);
+        if constexpr(Mismatch==3){updateHPF(p.sidechainHPF);updateVoicing(p.vcaSpecimen);}
         const double xWeight=Mismatch==3?weights[3]:0.;
         const int ratio=std::clamp(p.ratio,0,3),rr=std::clamp(p.release,0,4);
         const double attack=attack_ohms[std::clamp(p.attack,0,5)];
@@ -641,14 +781,14 @@ template<int Mode,int Mismatch=0> class Engine{
             double iD=(v2-s.d.vin)/94000.;
             double d=s.d.step(iD+(p.noise && Mismatch==3?s.rng.sample()*nvdIn:0.),sideEC,dt,supply.p15,supply.n15,s.t5.vn,weights)+(p.noise?vcaNoise(j+2,sideEC)*s.rng.sample():0.);
             LoadPort load5{};
-            if constexpr(Mismatch==3)load5=capLoad(s.dCouple,s.cleanD,xWeight,s.detector.inputOffset,10000.,dt);
+            if constexpr(Mismatch==3)load5=s.detectorCouple.load(hpfWeights,xWeight,s.detector.inputOffset,10000.,dt);
             double v5=s.t5.step(d+(p.noise?s.rng.sample()*nv5:0.),dt,supply.p18,supply.n18,hum5,0.,load5);
             if constexpr(Mismatch==3){
                 double off=s.detector.inputOffset;
-                double rectV=capCurrent(s.dCouple,s.cleanD,xWeight,v5-off,10000.,dt)*10000.+off;
+                double rectV=s.detectorCouple.current(hpfWeights,xWeight,v5-off,10000.,dt)*10000.+off;
                 s.drive=s.detector.tick(rectV,ratio,supply.p18,supply.n18,dt);
             }else{
-                double rectV=capCurrent(s.dCouple,s.cleanD,xWeight,v5,10000.,dt)*10000.;
+                double rectV=s.detectorCouple.current(hpfWeights,xWeight,v5,10000.,dt)*10000.;
                 double rect=std::abs(rectV);
                 double pole=1./(2*3.14159265358979323846*750000.);
                 s.drive=ratioDrive(s.rect.low(rect,dt,pole),ratio);
@@ -729,15 +869,16 @@ public:
     void reset(double rate){
         dt=1/(rate*substeps);bw=rate*substeps/2.;gr=thr=mk=mainEC=sideEC=0;
         weights={1.,0.,0.,0.};startWeights=weights;targetMode=0;transition=1.;
+        hpfWeights={1.,0.,0.,0.};hpfStart=hpfWeights;hpfTarget=0;hpfTransition=1.;
         c={};traceV={};tracePrev={};groundI=0.;for(int j=0;j<2;++j){c[j].a.unit=j;c[j].d.unit=j+2;if constexpr(Mismatch==3){configurePrimaryTIA(c[j].t2);configurePrimaryTIA(c[j].t3);configurePrimaryTIA(c[j].t4);configurePrimaryTIA(c[j].t5,true);
             auto& a=c[j];const auto ip=pairCharge(10e-6,inputPairScale[j],j?1:-1),op=pairCharge(10e-6,outputPairScale[j],j?-1:1);
             a.in.c=ip.c;a.in.a2=ip.a2;a.in.a3=ip.a3;a.out.c=op.c;a.out.a2=op.a2;a.out.a3=op.a3;
-            a.aCouple.c*=c9Scale[j];a.dCouple.c*=c18Scale[j];
+            a.aCouple.c*=c9Scale[j];a.detectorCouple.setup(j,dt);
             a.t2.cf*=c7Scale[j];a.t3.cf*=c10Scale[j];a.t4.cf*=c15Scale[j];a.t5.cf*=c17Scale[j];
             a.in.configure(0,dt);a.aCouple.configure(0,dt);
-            a.dCouple.configure(1,dt);a.out.configure(0,dt);a.detector.setup(dt);
+            a.out.configure(0,dt);a.detector.setup(dt);
             auto clean=[&](Cap& p,double cap,double esr){p=Cap{};p.c=cap;p.esr=esr;p.physical=true;p.da.configure(cap,2,dt);};
-            clean(a.cleanIn,5e-6,.1);clean(a.cleanOut,5e-6,.1);clean(a.cleanA,2.2e-6,.2);clean(a.cleanD,6.8e-6,.15);}}c[1].rng.state=0x98f172b1;rel=ReleaseNetwork(4);if constexpr(Mismatch==3)rel.configure(dt*.5,4);last=4;supply={};if constexpr(Mismatch==3)controls.setup(dt);
+            clean(a.cleanIn,5e-6,.1);clean(a.cleanOut,5e-6,.1);clean(a.cleanA,2.2e-6,.2);}}c[1].rng.state=0x98f172b1;rel=ReleaseNetwork(4);if constexpr(Mismatch==3)rel.configure(dt*.5,4);last=4;supply={};if constexpr(Mismatch==3)controls.setup(dt);
         for(auto& f:up)f.setup();for(auto& f:down)f.setup();for(auto& f:up2)f.setup();for(auto& f:down2)f.setup();dry={};dryPos=0;
         nv2=std::hypot(johnson(30100,bw),4e-9*std::sqrt(bw))/30100;
         nv3=std::hypot(johnson(15000,bw)/15000,.6e-12*std::sqrt(bw));
@@ -773,7 +914,7 @@ public:
     // Diagnostics, excluded from normal plugin builds.
     std::array<double,10> componentVoltages() const{
         const auto& s=c[0];
-        return {s.in.v,s.aCouple.v,s.dCouple.v,s.out.v,s.t2.y,s.t3.y,s.t4.y,s.t5.y,
+        return {s.in.v,s.aCouple.v,s.detectorCouple.b[hpfTarget].vintage.v,s.out.v,s.t2.y,s.t3.y,s.t4.y,s.t5.y,
                 rel.capacitor_voltage(0),last==4?rel.capacitor_voltage(1):0.};
     }
     std::array<double,6> detectorVoltagesForTest() const{
@@ -781,7 +922,7 @@ public:
                 c[0].drive,c[1].drive,rel.voltage(),sideEC};
     }
     void linearizeSignalCapsForTest(){
-        for(auto& ch:c){for(auto* cap:{&ch.in,&ch.aCouple,&ch.dCouple,&ch.out}){cap->a2=0;cap->a3=0;cap->ta=false;}}
+        for(auto& ch:c){for(auto* cap:{&ch.in,&ch.aCouple,&ch.out}){cap->a2=0;cap->a3=0;cap->ta=false;}for(auto& b:ch.detectorCouple.b){b.vintage.a2=0;b.vintage.a3=0;b.vintage.ta=false;}}
     }
 #endif
     void process(float& l,float& r,const Parameters& p){

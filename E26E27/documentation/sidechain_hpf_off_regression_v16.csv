@@ -1,0 +1,7 @@
+specimen,noise_enabled,result
+3,0,bit-identical
+3,1,bit-identical
+2,0,bit-identical
+2,1,bit-identical
+4,0,bit-identical
+4,1,bit-identical

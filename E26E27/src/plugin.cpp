@@ -20,15 +20,16 @@ class LabProcessor final : public juce::AudioProcessor {
         layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"noise",1},"Circuit noise",true));
         layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"bypass",1},"Bypass",false));
 #if VCA_VARIANCE==3
-        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"gseries",2},"G-series",false));
+        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"gseries",2},"G-Series",false));
         layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"xlogic",3},"X-Logic",false));
+        layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"schpf",4},"Sidechain HPF",juce::StringArray{"Off","60 Hz","100 Hz","150 Hz"},0));
 #endif
         return layout;
     }
     float get(const char* id) const{return state.getRawParameterValue(id)->load();}
 e26e27::Parameters readParameters() const{e26e27::Parameters p;p.threshold=get("threshold");p.makeup=get("makeup");p.ratio=int(get("ratio"));p.attack=int(get("attack"));p.release=int(get("release"));p.bypass=get("bypass")>0.5f;p.noise=get("noise")>0.5f;// Legacy mix ID is retained for session compatibility, but does not feed DSP in the primary build.
 #if VCA_VARIANCE==3
-        p.mix=false;p.vcaSpecimen=get("xlogic")>0.5f?4:get("gseries")>0.5f?2:3;
+        p.mix=false;p.sidechainHPF=int(get("schpf"));p.vcaSpecimen=get("xlogic")>0.5f?4:get("gseries")>0.5f?2:3;
 #else
         p.mix=get("mix")>0.5f;
 #endif
@@ -69,15 +70,17 @@ public:
     void setStateInformation(const void* bytes,int size)override{auto xml=getXmlFromBinary(bytes,size);if(xml&&xml->hasTagName(state.state.getType())){
         auto restored=juce::ValueTree::fromXml(*xml);
 #if VCA_VARIANCE==3
-        bool hasG=false,hasX=false;
+        bool hasG=false,hasX=false,hasHP=false;
         for(auto child:restored){
             if(child.getProperty("id").toString()=="gseries")hasG=true;
             if(child.getProperty("id").toString()=="xlogic")hasX=true;
+            if(child.getProperty("id").toString()=="schpf")hasHP=true;
             if(child.getProperty("id").toString()=="mix")child.setProperty("value",0.f,nullptr);
         }
         auto addDefault=[&](const char* id){juce::ValueTree mode("PARAM");mode.setProperty("id",id,nullptr);mode.setProperty("value",0.f,nullptr);restored.appendChild(mode,nullptr);};
         if(!hasG)addDefault("gseries");
         if(!hasX)addDefault("xlogic");
+        if(!hasHP)addDefault("schpf");
 #endif
         state.replaceState(restored);
     }}

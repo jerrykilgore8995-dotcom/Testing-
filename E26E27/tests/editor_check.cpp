@@ -70,11 +70,24 @@ int main(){
         set(param,param.convertFrom0to1(param.getDefaultValue()));
     }
     require(!find(*editor,"mix"),"Legacy Mix Amp control is visible");
+    auto& hp=parameter(*p,"schpf");
+    auto* hpBox=dynamic_cast<juce::ComboBox*>(find(*editor,"schpf"));
+    require(hpBox&&eq(actual(hp),0),"Missing HPF or incorrect default");
+    for(int k=0;k<4;++k){
+        set(hp,float(k));require(hpBox->getSelectedId()==k+1,"HPF automation not reflected");
+        hpBox->setSelectedId((k+1)%4+1,juce::sendNotificationSync);
+        require(eq(actual(hp),(k+1)%4),"HPF selector not connected");
+    }
+    set(hp,3);juce::MemoryBlock hState;p->getStateInformation(hState);
+    set(hp,0);p->setStateInformation(hState.getData(),int(hState.getSize()));
+    require(eq(actual(hp),3)&&hpBox->getSelectedId()==4,"HPF preset recall failed");
+    set(hp,0);
     auto& gseries=parameter(*p,"gseries");
     auto& mix=parameter(*p,"mix");
     auto& xlogic=parameter(*p,"xlogic");
     auto* gb=dynamic_cast<juce::Button*>(find(*editor,"gseries"));
     auto* xb=dynamic_cast<juce::Button*>(find(*editor,"xlogic"));
+    require(gb&&gb->getButtonText()=="G-Series","G-Series capitalization");
     require(eq(actual(xlogic),0),"Default X-Logic must be off");
     set(gseries,1);set(xlogic,1);require(xb->getToggleState()&&!gb->getToggleState(),"Host conflict must prioritize X-Logic");
     gb->setToggleState(true,juce::sendNotificationSync);
@@ -91,21 +104,21 @@ int main(){
     require(eq(actual(ratio),3)&&eq(knob->getValue(),0),"Saved 1.5:1 state not recalled");
     require(eq(actual(gseries),1)&&dynamic_cast<juce::Button*>(find(*editor,"gseries"))->getToggleState(),"G-series not recalled");
     auto legacy=juce::AudioProcessor::getXmlFromBinary(state.getData(),int(state.getSize()));
-    for(const auto* id:{"gseries","xlogic"})for(auto* child:legacy->getChildIterator()){
+    for(const auto* id:{"gseries","xlogic","schpf"})for(auto* child:legacy->getChildIterator()){
         if(child->getStringAttribute("id")==id){legacy->removeChildElement(child,true);break;}
     }
     for(auto* child:legacy->getChildIterator())if(child->getStringAttribute("id")=="mix")child->setAttribute("value",1.);
     juce::MemoryBlock old;juce::AudioProcessor::copyXmlToBinary(*legacy,old);
-    p->setStateInformation(old.getData(),int(old.getSize()));
-    require(eq(actual(gseries),0)&&eq(actual(xlogic),0)&&eq(actual(mix),0),"Old preset must restore E and force mix off");
+    set(hp,3);p->setStateInformation(old.getData(),int(old.getSize()));
+    require(eq(actual(gseries),0)&&eq(actual(xlogic),0)&&eq(actual(mix),0)&&eq(actual(hp),0),"Old preset must restore E and force mix off");
     set(ratio,1);set(parameter(*p,"noise"),0);
-    auto render=[&](float mode,float legacyMix){
-        set(gseries,mode==1?1.f:0.f);set(xlogic,mode==2?1.f:0.f);set(mix,legacyMix);p->prepareToPlay(44100,512);
+    auto render=[&](float mode,float legacyMix,int hpf=0){
+        set(gseries,mode==1?1.f:0.f);set(xlogic,mode==2?1.f:0.f);set(mix,legacyMix);set(hp,float(hpf));p->prepareToPlay(44100,512);
         require(p->getLatencySamples()==90,"Latency changed");
         std::vector<float> result;juce::MidiBuffer midi;
         for(int b=0;b<8;++b){
             juce::AudioBuffer<float> buffer(2,512);
-            for(int i=0;i<512;++i){float sample=.35f*float(std::sin(2.*3.141592653589793*1000.*(b*512+i)/44100.));buffer.setSample(0,i,sample);buffer.setSample(1,i,sample);}
+            for(int i=0;i<512;++i){float sample=.35f*float(std::sin(2.*3.141592653589793*80.*(b*512+i)/44100.));buffer.setSample(0,i,sample);buffer.setSample(1,i,sample);}
             p->processBlock(buffer,midi);auto* ptr=buffer.getReadPointer(0);result.insert(result.end(),ptr,ptr+512);
         }
         return result;
@@ -115,6 +128,8 @@ int main(){
     require(e!=g,"G switch has no DSP effect");
     auto x=render(2,0);require(x==render(2,1),"Legacy Mix Amp affected X DSP");
     require(x!=e&&x!=g,"X switch has no independent effect");
+    for(int mode=0;mode<3;++mode){auto h0=render(float(mode),0,0);for(int k=1;k<4;++k)require(h0!=render(float(mode),0,k),"HPF did not affect detector DSP");}
+    set(hp,0);
     set(gseries,0);set(xlogic,0);set(mix,0);set(parameter(*p,"noise"),1);
     // A real rendered JUCE editor, rather than a mock-up. No display or audio device required.
     auto preview=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.0f);
@@ -123,8 +138,8 @@ int main(){
     f.deleteFile();auto out=f.createOutputStream();require(out!=nullptr,"Could not open preview file");
     juce::PNGImageFormat format;require(format.writeImageToStream(preview,*out),"Could not encode preview");
     out->flush();
-    editor->setSize(588,914);require(editor->getWidth()==588&&editor->getHeight()==914,"Unable to resize");
+    editor->setSize(588,962);require(editor->getWidth()==588&&editor->getHeight()==962,"Unable to resize");
     auto resized=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.f);
     require(resized.isValid(),"Scaled preview not renderable");
-    std::cout<<"PASS: ratio mapping, all rotary controls, IN inversion, utility options, state recall, editor rendering and resizing.\n";
+    std::cout<<"PASS: ratio mapping, all rotary controls, IN inversion, utility options, sidechain HPF, state recall, editor rendering and resizing.\n";
 }
