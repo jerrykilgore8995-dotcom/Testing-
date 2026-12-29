@@ -47,6 +47,11 @@ junction charge, selected/trimmed stereo FETs, TL081 reduced support amps,
 1N4148 stereo link and WIMA-family film cap companions. Crush off by default;
 46/48/49% feedback, Crush 2 enabled default, independent blend. See V18.md
 for local DSP measurements and known CPU/alias limits. No diode hard clipper.
+v0.19: anti-alias revision of Crush only. 16x physical FET solve, 8x
+linked precision rectifier/diode/timing solve, numerical polyphase
+interpolation and anti-image filtering; no circuit changes to VCA engine,
+matched pair or physical capacitors, no additional host latency.
+See V19.md for alias sweep and CPU/phase qualification.
 This is a reduced real-time circuit-derived engine, not transistor-per-
 sample emulation of every integrated circuit. Historical capacitor types,
 device trims, ground impedance and PSU noise are not physically measured.

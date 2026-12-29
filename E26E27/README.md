@@ -1,4 +1,4 @@
-# Bus Compressor v0.18 — circuit-derived stereo compressor
+# Bus Compressor v0.19 — circuit-derived stereo compressor
 Windows x64 VST3, six variants using the same nominal 82E26/82E27 topology:
 - Cubic: ngspice 202C nonlinear DC grid, bicubic interpolation, 2x audio oversampling, trapezoidal timing.
 - Linear: same grid, bilinear interpolation, 2x audio oversampling, backward Euler timing.
@@ -13,6 +13,8 @@ Windows x64 VST3, six variants using the same nominal 82E26/82E27 topology:
 v0.17 names the primary VST3 Bus Compressor and consolidates the G-Series, X-Logic, noise, sidechain HPF and new phase-aligned parallel Blend controls in a collapsible Settings drawer. The original DSP is unchanged at 100% Blend; 0% uses a linearized, uncompressed reference through the same oversampling chain. See documentation/V17.md.
 
 v0.18 adds optional stereo-linked 2N5457 Crush after the VCA (46/48/49% gate feedback, default Crush 2 when enabled), and independent Crush Blend. Off by default. The original VCA path, detector, main Blend reference and 90-sample latency are unchanged. See documentation/V18.md for measured physical-model, phase, alias, stereo, CPU and regression limits.
+
+v0.19 leaves the original 4x VCA engine unchanged and raises ONLY the auxiliary Crush cell to a local 16x FET KCL solve and 8x linked peak detector. Circuit parameters, controls and 90-sample latency retained. See documentation/V19.md for the 243-point isolated alias sweep, full-engine tests, sample-exact legacy regression and CPU limitations.
 
 v0.16 adds a physical series-film sidechain HPF switch (Off/60/100/150 Hz) to the primary E/G-Series/X-Logic modes. The C18 detector coupling model is retained. See documentation/V16.md.
 
