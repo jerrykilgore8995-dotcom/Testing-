@@ -161,6 +161,7 @@ inline void commitFilm(Cap& a,const FilmPort& p,double i){
     a.ic=p.k*a.c*(w-a.v)-a.ic;a.v=w;
     a.da.commit(w);a.lossV=p.lossH+a.lossZ*i;a.lossI=i;
 }
+#include "crush.hpp"
 inline LoadPort detectorSeriesLoad(const Cap& c18,const Cap& f,bool on,double recv,double r,double dt){
     if(!on)return c18.receivingLoad(recv,r,dt);
     const auto p=filmPort(f,dt);
@@ -579,6 +580,7 @@ inline constexpr double cvDivider=800./(800.+909.+4.*100.);
 struct Parameters{
     double threshold=-26.,makeup=0.,blend=1.;int ratio=1,attack=3,release=4;
     bool bypass=false,noise=true,mix=false;
+    int crushMode=0; double crushBlend=1.; // Off, 46%, 48%, 49% AC feedback
     int sidechainHPF=0; // 0 off, 1 60Hz, 2 100Hz, 3 150Hz.
     int vcaSpecimen=3; // 0 matched, 2 fixed 1%, 3 existing 1–3%, 4 single trimmed 2181A.
 #ifdef E26_TEST_FIXED_CONTROL
@@ -641,7 +643,7 @@ template<int Mode,int Mismatch=0> class Engine{
     std::array<Halfband,2> up{},down{},up2{},down2{};
     std::array<std::array<float,90>,2> dry{};
     unsigned dryPos=0;
-    double blendWet=1.;
+    double blendWet=1.;CrushStage crush{};
     ReleaseNetwork rel{4};Supply supply{};ControlStages controls{};
     int last=4;bool priming=false;
     VcaWeights weights{1.,0.,0.,0.},startWeights{1.,0.,0.,0.};
@@ -898,6 +900,13 @@ template<int Mode,int Mismatch=0> class Engine{
         gr=cv*cvDivider*20.;
         if constexpr(Mismatch==3){
             supply.step(dt,pLoad,nLoad,p.noise,vcP,vcN);
+            // Auxiliary FET after VCA and shared output return. No detector feedback.
+            // Do not round-trip through volts when bypassed/zero blend.
+            if((p.crushMode && p.crushBlend>0.) || crush.blend>0.){
+                    double a=l*peak,b=r*peak;
+                    crush.tick(a,b,p.crushMode,p.crushBlend,supply.p18,supply.n18,p.noise,priming);
+                    if(crush.blend>0.){l=a/peak;r=b/peak;}
+            }
             // Exact legacy wet output at 100%; never feed blend into detector.
             if(blendWet<=0.){l=reference[0];r=reference[1];}
             else if(blendWet<1.){l=reference[0]+(l-reference[0])*blendWet;r=reference[1]+(r-reference[1])*blendWet;}
@@ -909,7 +918,7 @@ public:
     void reset(double rate){
         dt=1/(rate*substeps);bw=rate*substeps/2.;gr=thr=mk=mainEC=sideEC=0;
         weights={1.,0.,0.,0.};startWeights=weights;targetMode=0;transition=1.;
-        hpfWeights={1.,0.,0.,0.};hpfStart=hpfWeights;hpfTarget=0;hpfTransition=1.;blendWet=1.;
+        hpfWeights={1.,0.,0.,0.};hpfStart=hpfWeights;hpfTarget=0;hpfTransition=1.;blendWet=1.;crush.setup(dt);
         c={};traceV={};tracePrev={};groundI=0.;for(int j=0;j<2;++j){c[j].a.unit=j;c[j].d.unit=j+2;if constexpr(Mismatch==3){configurePrimaryTIA(c[j].t2);configurePrimaryTIA(c[j].t3);configurePrimaryTIA(c[j].t4);configurePrimaryTIA(c[j].t5,true);
             auto& a=c[j];const auto ip=pairCharge(10e-6,inputPairScale[j],j?1:-1),op=pairCharge(10e-6,outputPairScale[j],j?-1:1);
             a.in.c=ip.c;a.in.a2=ip.a2;a.in.a3=ip.a3;a.out.c=op.c;a.out.a2=op.a2;a.out.a3=op.a3;
@@ -954,6 +963,9 @@ public:
         }
     }
     double reduction()const{return gr;}
+#ifdef E26_TEST_COMPONENTS
+    const CrushStage& crushForTest()const{return crush;}
+#endif
 #ifdef E26_TEST_COMPONENTS
     // Diagnostics, excluded from normal plugin builds.
     std::array<double,10> componentVoltages() const{

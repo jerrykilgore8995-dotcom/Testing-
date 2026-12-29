@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(E26E27Lab VERSION 0.17.0 LANGUAGES C CXX)
+project(E26E27Lab VERSION 0.18.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(FetchContent)
@@ -46,3 +46,7 @@ add_executable(E26XLogicMeasure tests/xlogic_measure.cpp)
 add_executable(E26SidechainHPFCheck tests/sidechain_hpf_test.cpp)
 
 add_executable(E26BlendCheck tests/blend_test.cpp)
+
+add_executable(E26CrushCheck tests/crush_check.cpp)
+add_executable(E26CrushBench tests/crush_bench.cpp)
+add_executable(E26CrushMeasure tests/crush_measure.cpp)

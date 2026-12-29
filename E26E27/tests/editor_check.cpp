@@ -42,6 +42,27 @@ int main(){
     p->setStateInformation(bState.getData(),int(bState.getSize()));
     require(eq(actual(blend),52.5)&&eq(blendKnob->getValue(),52.5),"Blend preset recall failed");
     set(blend,100);
+    auto& crushEnable=parameter(*p,"crushEnabled");auto& crushMode=parameter(*p,"crushMode");auto& crushBlend=parameter(*p,"crushBlend");
+    auto* cb=dynamic_cast<juce::Button*>(find(*editor,"crushEnabled"));
+    auto* cm=dynamic_cast<juce::ComboBox*>(find(*editor,"crushMode"));
+    auto* cblend=dynamic_cast<juce::Slider*>(find(*editor,"crushBlend"));
+    require(cb&&cm&&cblend,"Missing Crush settings");
+    require(eq(actual(crushEnable),0)&&eq(actual(crushMode),1)&&eq(actual(crushBlend),100),"Crush defaults");
+    require(!cm->isVisible()&&!cblend->isVisible(),"Disabled Crush controls visible");
+    cb->setToggleState(true,juce::sendNotificationSync);
+    require(eq(actual(crushEnable),1)&&cm->isVisible()&&cblend->isVisible(),"Crush controls did not appear");
+    for(int k=0;k<3;++k){
+        set(crushMode,float(k));require(cm->getSelectedId()==k+1,"Crush choice automation");
+        cm->setSelectedId((k+1)%3+1,juce::sendNotificationSync);require(eq(actual(crushMode),(k+1)%3),"Crush choice UI");
+    }
+    set(crushBlend,45);require(eq(cblend->getValue(),45),"Crush Blend automation");
+    cblend->setValue(37,juce::sendNotificationSync);require(eq(actual(crushBlend),37),"Crush Blend UI");
+    set(crushMode,2);juce::MemoryBlock cState;p->getStateInformation(cState);
+    set(crushEnable,0);set(crushMode,0);set(crushBlend,0);
+    p->setStateInformation(cState.getData(),int(cState.getSize()));
+    require(eq(actual(crushEnable),1)&&eq(actual(crushMode),2)&&eq(actual(crushBlend),37)&&cm->isVisible(),"Crush preset recall");
+    set(crushEnable,0);require(!cm->isVisible()&&!cblend->isVisible(),"Crush controls not hidden");
+    set(crushMode,1);set(crushBlend,100);
     auto& ratio=parameter(*p,"ratio");
     auto* knob=dynamic_cast<juce::Slider*>(find(*editor,"ratio"));
     require(knob!=nullptr,"Missing ratio control");
@@ -119,13 +140,14 @@ int main(){
     require(eq(actual(ratio),3)&&eq(knob->getValue(),0),"Saved 1.5:1 state not recalled");
     require(eq(actual(gseries),1)&&dynamic_cast<juce::Button*>(find(*editor,"gseries"))->getToggleState(),"G-series not recalled");
     auto legacy=juce::AudioProcessor::getXmlFromBinary(state.getData(),int(state.getSize()));
-    for(const auto* id:{"gseries","xlogic","schpf","blend"})for(auto* child:legacy->getChildIterator()){
+    for(const auto* id:{"gseries","xlogic","schpf","blend","crushEnabled","crushMode","crushBlend"})for(auto* child:legacy->getChildIterator()){
         if(child->getStringAttribute("id")==id){legacy->removeChildElement(child,true);break;}
     }
     for(auto* child:legacy->getChildIterator())if(child->getStringAttribute("id")=="mix")child->setAttribute("value",1.);
     juce::MemoryBlock old;juce::AudioProcessor::copyXmlToBinary(*legacy,old);
-    set(hp,3);set(blend,12.5f);p->setStateInformation(old.getData(),int(old.getSize()));
+    set(hp,3);set(blend,12.5f);set(crushEnable,1);set(crushMode,0);set(crushBlend,15);p->setStateInformation(old.getData(),int(old.getSize()));
     require(eq(actual(blend),100),"Old preset must default to 100% wet");
+    require(eq(actual(crushEnable),0)&&eq(actual(crushMode),1)&&eq(actual(crushBlend),100),"Legacy preset Crush defaults");
     require(eq(actual(gseries),0)&&eq(actual(xlogic),0)&&eq(actual(mix),0)&&eq(actual(hp),0),"Old preset must restore E and force mix off");
     set(ratio,1);set(parameter(*p,"noise"),0);
     auto render=[&](float mode,float legacyMix,int hpf=0){
@@ -146,6 +168,12 @@ int main(){
     require(x!=e&&x!=g,"X switch has no independent effect");
     for(int mode=0;mode<3;++mode){auto h0=render(float(mode),0,0);for(int k=1;k<4;++k)require(h0!=render(float(mode),0,k),"HPF did not affect detector DSP");}
     set(hp,0);
+    set(crushEnable,1);set(crushMode,1);set(crushBlend,0);
+    require(render(0,0)==e,"Zero Crush Blend is not transparent");
+    set(crushBlend,100);auto crushTwo=render(0,0);
+    require(crushTwo!=e,"Crush did not change DSP");
+    for(int m:{0,2}){set(crushMode,float(m));require(crushTwo!=render(0,0),"Crush voice not independently connected");}
+    set(crushMode,1);
     set(gseries,0);set(xlogic,0);set(mix,0);set(parameter(*p,"noise"),1);
     // Real editor snapshots with settings open and closed.
     auto expanded=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.f);
@@ -153,7 +181,7 @@ int main(){
     expandedFile.deleteFile();auto expandedOut=expandedFile.createOutputStream();
     juce::PNGImageFormat expandedFormat;
     require(expandedOut&&expandedFormat.writeImageToStream(expanded,*expandedOut),"Could not render settings preview");
-    expandedOut->flush();expandedOut.reset();
+    expandedOut->flush();expandedOut.reset();set(crushEnable,0);
     settings->setToggleState(false,juce::sendNotificationSync);
     require(!drawer->isVisible(),"Settings did not close");
     require(eq(actual(blend),100),"Closing menu changed blend");
@@ -167,5 +195,5 @@ int main(){
     editor->setSize(588,914);require(editor->getWidth()==588&&editor->getHeight()==914,"Unable to resize");
     auto resized=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.f);
     require(resized.isValid(),"Scaled preview not renderable");
-    std::cout<<"PASS: ratio mapping, all rotary controls, IN inversion, utility options, sidechain HPF, settings drawer, blend, state recall, editor rendering and resizing.\n";
+    std::cout<<"PASS: ratio mapping, all rotary controls, IN inversion, utility options, sidechain HPF, settings drawer, main blend, Crush controls and DSP, state recall, editor rendering and resizing.\n";
 }

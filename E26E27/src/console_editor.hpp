@@ -107,6 +107,7 @@ class ConsolePanel final : public juce::Component,private juce::Timer {
 #if VCA_VARIANCE==3
     class SettingsDrawer final : public juce::Component {
     public:
+        bool crushActive=false;
         SettingsDrawer(){setOpaque(true);setComponentID("settingsdrawer");}
         void paint(juce::Graphics& g) override{
             g.fillAll(color(0xff252723));
@@ -114,12 +115,23 @@ class ConsolePanel final : public juce::Component,private juce::Timer {
             g.setColour(color(0xff4b4e46));g.drawHorizontalLine(45,12.f,float(getWidth()-12));
             print(g,"Sidechain HPF",12,55,132,25,12.f,true);
             print(g,"Blend",12,98,76,26,12.f,true);
+            g.setColour(color(0xff4b4e46));g.drawHorizontalLine(137,12.f,float(getWidth()-12));
+            if(crushActive)print(g,"Crush Blend",12,184,90,26,12.f,true);
         }
     };
     SettingsDrawer drawer;
     juce::TextButton settings{"Settings"};
     juce::Slider blendSlider;
-    std::unique_ptr<VA::SliderAttachment> blendAttachment;
+    std::unique_ptr<VA::SliderAttachment> blendAttachment,crushBlendAttachment;
+    juce::ToggleButton crushButton{"Crush"};
+    juce::ComboBox crushMode;
+    juce::Slider crushBlendSlider;
+    std::unique_ptr<VA::ComboBoxAttachment> crushModeAttachment;
+    std::unique_ptr<juce::ParameterAttachment> crushEnableAttachment;
+    void showCrush(bool v){
+        drawer.crushActive=v;crushMode.setVisible(v);crushBlendSlider.setVisible(v);
+        drawer.setBounds(20,v?344:384,width-40,v?223:183);drawer.repaint();
+    }
     juce::ToggleButton mix{"G-Series"},xlogic{"X-Logic"};
     juce::ComboBox schpf;
     std::unique_ptr<VA::ComboBoxAttachment> hpAttachment;
@@ -256,9 +268,9 @@ public:
         noise.setComponentID("noise");
         noise.setTooltip("Circuit noise, power supply hum and hiss");
 #if VCA_VARIANCE==3
-        addChildComponent(drawer);drawer.setBounds(20,424,width-40,143);drawer.setVisible(false);
+        addChildComponent(drawer);drawer.setBounds(20,384,width-40,183);drawer.setVisible(false);
         addAndMakeVisible(settings);settings.setComponentID("settings");
-        settings.setTitle("Extra settings");settings.setTooltip("Show or hide voicing, noise, sidechain filter and parallel blend");
+        settings.setTitle("Extra settings");settings.setTooltip("Show or hide voicing, noise, sidechain filter, blend and Crush");
         settings.setBounds(20,573,width-40,25);settings.setClickingTogglesState(true);
         settings.setColour(juce::TextButton::buttonColourId,color(0xff252723));
         settings.setColour(juce::TextButton::buttonOnColourId,color(0xff494c43));
@@ -292,7 +304,28 @@ public:
         blendSlider.setColour(juce::Slider::textBoxOutlineColourId,color(0xff777970));
         blendSlider.setTextValueSuffix("%");blendSlider.setDoubleClickReturnValue(true,100.);
         blendSlider.setBounds(99,93,240,36);
-        blendAttachment=std::make_unique<VA::SliderAttachment>(p.parameters(),"blend",blendSlider);
+        blendAttachment=std::make_unique<VA::SliderAttachment>(p.parameters(),"blend",blendSlider); 
+        drawer.addAndMakeVisible(crushButton);crushButton.setComponentID("crushEnabled");
+        crushButton.setBounds(12,144,110,28);crushButton.setClickingTogglesState(true);
+        crushButton.setTooltip("Independent, stereo-linked 2N5457 FET compression after the VCA");
+        drawer.addChildComponent(crushMode);crushMode.setComponentID("crushMode");crushMode.setTitle("Crush Mode");
+        crushMode.addItemList(juce::StringArray{"Crush 1","Crush 2","Crush 3"},1);
+        crushMode.setBounds(165,144,174,28);crushMode.setTooltip("46% / 48% / 49% AC drain-to-gate feedback; relative even/odd coloration");
+        crushModeAttachment=std::make_unique<VA::ComboBoxAttachment>(p.parameters(),"crushMode",crushMode);
+        drawer.addChildComponent(crushBlendSlider);crushBlendSlider.setComponentID("crushBlend");crushBlendSlider.setTitle("Crush Blend");
+        crushBlendSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+        crushBlendSlider.setTextBoxStyle(juce::Slider::TextBoxRight,false,62,24);
+        for(auto id:{juce::Slider::trackColourId,juce::Slider::thumbColourId,juce::Slider::textBoxTextColourId,juce::Slider::textBoxBackgroundColourId,juce::Slider::textBoxOutlineColourId})
+            crushBlendSlider.setColour(id,blendSlider.findColour(id));
+        crushBlendSlider.setTextValueSuffix("%");crushBlendSlider.setDoubleClickReturnValue(true,100.);
+        crushBlendSlider.setBounds(106,179,233,36);
+        crushBlendSlider.setTooltip("Blend the additional FET-processed signal with the already VCA-compressed path");
+        crushBlendAttachment=std::make_unique<VA::SliderAttachment>(p.parameters(),"crushBlend",crushBlendSlider);
+        crushEnableAttachment=std::make_unique<juce::ParameterAttachment>(*p.parameters().getParameter("crushEnabled"),[this](float v){
+            crushButton.setToggleState(v>.5f,juce::dontSendNotification);showCrush(v>.5f);
+        },nullptr);
+        crushButton.onClick=[this]{crushEnableAttachment->setValueAsCompleteGesture(crushButton.getToggleState()?1.f:0.f);};
+        crushEnableAttachment->sendInitialUpdate();
         gAttachment=std::make_unique<juce::ParameterAttachment>(*p.parameters().getParameter("gseries"),[this](float v){gRequested=v>.5f;syncModeButtons();},nullptr);
         xAttachment=std::make_unique<juce::ParameterAttachment>(*p.parameters().getParameter("xlogic"),[this](float v){xRequested=v>.5f;syncModeButtons();},nullptr);
         mix.onClick=[this]{bool on=mix.getToggleState();if(on)xAttachment->setValueAsCompleteGesture(0.f);gAttachment->setValueAsCompleteGesture(on?1.f:0.f);syncModeButtons();};
@@ -309,7 +342,7 @@ public:
     }
     ~ConsolePanel() override{stopTimer();for(auto& k:knobs){k.onValueChange=nullptr;k.onDragStart=nullptr;k.onDragEnd=nullptr;}in.onClick=nullptr;
 #if VCA_VARIANCE==3
-        settings.onClick=nullptr;mix.onClick=nullptr;xlogic.onClick=nullptr;
+        settings.onClick=nullptr;mix.onClick=nullptr;xlogic.onClick=nullptr;crushButton.onClick=nullptr;
 #endif
         setLookAndFeel(nullptr);}
     void paint(juce::Graphics& g) override{g.drawImageAt(face,0,0);drawMeter(g);}

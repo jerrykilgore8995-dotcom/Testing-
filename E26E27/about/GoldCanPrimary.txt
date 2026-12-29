@@ -42,6 +42,11 @@ v0.16: modeled selectable film sidechain HPF (Off/60/100/150 Hz).
 v0.17: settings drawer and phase-aligned linear dry/wet Blend, default 100%.
 No change to the existing 100% wet circuit, timing, or 90-sample latency.
 0% is a phase-matched uncompressed reference, not the raw bypass.
+v0.18: independent stereo-linked 2N5457 auxiliary Crush stage, physical
+junction charge, selected/trimmed stereo FETs, TL081 reduced support amps,
+1N4148 stereo link and WIMA-family film cap companions. Crush off by default;
+46/48/49% feedback, Crush 2 enabled default, independent blend. See V18.md
+for local DSP measurements and known CPU/alias limits. No diode hard clipper.
 This is a reduced real-time circuit-derived engine, not transistor-per-
 sample emulation of every integrated circuit. Historical capacitor types,
 device trims, ground impedance and PSU noise are not physically measured.

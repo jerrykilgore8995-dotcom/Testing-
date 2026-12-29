@@ -71,3 +71,12 @@ For production embed a single read-only generated FET table (1.58MB test table, 
 - Siliconix AN105, JFET voltage-controlled resistor linearization: https://www.vishay.com/docs/70598/70598.pdf
 - UA 2-1176 manual, feedback variable resistor circuit: https://media.uaudio.com/assetlibrary/2/-/2-1176_manual.pdf
 - Moore, Dynamic Range Compression and the Semantic Descriptor Aggressive, Applied Sciences 2020: https://www.mdpi.com/2076-3417/10/7/2350
+
+## v0.18 implementation follow-up
+
+The accepted R2 research remains above. The primary engine now includes the
+reduced physical support circuits, implicit manufacturer-model FET charge
+solver, linked stereo detector, settings and independent Crush Blend.
+See ../../documentation/V18.md and the associated CSVs for the measured
+results, remaining extreme high-frequency alias and CPU deadline limitations.
+The hard clipper is not included.
