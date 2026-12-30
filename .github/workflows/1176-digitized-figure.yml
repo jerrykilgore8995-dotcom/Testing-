@@ -1,0 +1,46 @@
+name: 1176 digitized factory curves
+on:
+  push:
+    paths:
+      - '.github/workflows/1176-digitized-figure.yml'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        input: [0.65,0.75,0.85,0.95,1.0]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd 1176-blue-stripe/realtime
+          sed 's/initializeControls(.5,out/initializeControls(atof(argv[8]),out/' hardware_validation.cpp > figure.cpp
+          g++ -std=c++17 -O3 -fno-math-errno figure.cpp -o figure
+      - run: |
+          mkdir -p report
+          python3 - <<'PY'
+          import subprocess,csv,math
+          p='1176-blue-stripe/realtime/'
+          i=${{ matrix.input }}
+          def run(o,l,r,g,t=10):
+              return list(map(float,subprocess.check_output([p+'figure',*map(str,[o,l,1000,t,r,g,2,i])],text=True).strip().split(',')))
+          lo,hi=0.,1.
+          for _ in range(16):
+              m=(lo+hi)/2
+              if run(m,-35,4,0,1)[1]<-7.5:lo=m
+              else:hi=m
+          o=(lo+hi)/2
+          errors=[]
+          with open('report/overlay.csv','w') as f:
+              w=csv.writer(f);w.writerow(['input_knob','output_knob','input_dBu','ratio','factory_output','model_output','error','failures'])
+              for row in csv.DictReader(open(p+'urei_fig3_1.csv')):
+                  l=float(row['input_dBu'])
+                  for r in [4,8,12,20]:
+                      a=run(o,l,r,1);ref=float(row[str(r)]);e=a[1]-ref;errors.append(e)
+                      z=[i,o,l,r,ref,a[1],e,a[4]];w.writerow(z);print(z,flush=True)
+          print('RMSE',i,o,math.sqrt(sum(e*e for e in errors)/len(errors)),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: figure-${{ matrix.input }}
+          path: report
