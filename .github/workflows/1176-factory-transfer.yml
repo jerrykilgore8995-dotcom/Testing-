@@ -1,0 +1,46 @@
+name: 1176 factory transfer benchmark
+on:
+  push:
+    paths:
+      - '.github/workflows/1176-factory-transfer.yml'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        input: [0.75,0.85,0.95,1.0]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd 1176-blue-stripe/realtime
+          sed 's/initializeControls(.5,out,1,0/initializeControls(atof(argv[8]),out,1,.5/' hardware_validation.cpp > factory.cpp
+          g++ -std=c++17 -O3 -fno-math-errno factory.cpp -o factory
+      - run: |
+          mkdir -p report
+          python3 - <<'PY'
+          import subprocess,csv
+          knob=${{ matrix.input }}
+          def run(o,l,r,g,t=10):
+              return list(map(float,subprocess.check_output(['1176-blue-stripe/realtime/factory',*map(str,[o,l,1000,t,r,g,2,knob])],text=True).strip().split(',')))
+          # Factory 8:1 threshold anchor, common output setting for all ratios.
+          lo,hi=.00001,1.
+          for _ in range(16):
+              m=(lo+hi)/2
+              if run(m,-21,8,0,1)[1]>10:hi=m
+              else:lo=m
+          o=(lo+hi)/2
+          with open('report/factory.csv','w') as f:
+              w=csv.writer(f);w.writerow(['input_knob','output_knob','ratio','factory_threshold','factory_threshold_output','generator_dBu','actual_input_dBu','output_dBu','GR_dB','ideal_asymptote_output','asymptote_error','failures'])
+              for r,th,y in [(4,-26,9),(8,-21,10),(12,-20,11),(20,-19,12)]:
+                  for d in [-6,-4,-2,-1,0,1,2,4,6,8,12,16,20]:
+                      l=th+d;a=run(o,l,r,1);b=run(o,l,r,0)
+                      ideal=y+(d if d<0 else d/r)
+                      row=[knob,o,r,th,y,l,a[0],a[1],b[1]-a[1],ideal,a[1]-ideal,a[4]+b[4]]
+                      w.writerow(row);print(row,flush=True)
+          print('Factory catalog thresholds tolerance +/-2 dB; asymptotes are nominal ratio targets, NOT digitized Fig 3-1. Revision and exact factory knob settings uncertain.')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: factory-${{ matrix.input }}
+          path: report
