@@ -1,0 +1,70 @@
+name: 1176 release candidate preservation
+on:
+  push:
+    branches: [1176-factory-bench-20261230]
+    paths: ['.github/workflows/1176-release-preservation.yml']
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        ratio: [4,8,12,20]
+        hz: [100,1000,2000,5000,10000]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p report
+          g++ -O3 -std=c++17 -fno-math-errno 1176-blue-stripe/realtime/preservation.cpp -o stock
+          ./stock ${{ matrix.ratio }} 0 ${{ matrix.hz }} > report/stock.csv
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('1176-blue-stripe/realtime/netlist_generated.hpp')
+          s=p.read_text()
+          a='{Kind::R,{143,109},{270000,0}},'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,a+'\n{Kind::R,{143,109},{120000,0}},\n{Kind::R,{32,109},{2700000,0}},'))
+          PY
+          g++ -O3 -std=c++17 -fno-math-errno 1176-blue-stripe/realtime/preservation.cpp -o candidate
+          ./candidate ${{ matrix.ratio }} 0 ${{ matrix.hz }} > report/candidate.csv
+          python3 - <<'PY'
+          import csv, math
+          a=list(csv.DictReader(open('report/stock.csv')));b=list(csv.DictReader(open('report/candidate.csv')))
+          d=[float(y['output_dBu'])-float(x['output_dBu']) for x,y in zip(a,b)]
+          th=[float(y['THD_pct'])-float(x['THD_pct']) for x,y in zip(a,b)]
+          print('PRESERVATION,curve_rmse_dB=',math.sqrt(sum(v*v for v in d)/len(d)),'max_output_difference_dB=',max(map(abs,d)),'max_THD_difference_percentage_points=',max(map(abs,th)),'failed=',sum(int(x['failed']) for x in a+b))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preservation-${{ matrix.ratio }}-${{ matrix.hz }}
+          path: report
+  low-frequency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        ratio: [4,8,12,20]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p report
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('1176-blue-stripe/realtime/netlist_generated.hpp')
+          a='{Kind::R,{143,109},{270000,0}},'
+          s=p.read_text()
+          assert s.count(a)==1
+          p.write_text(s.replace(a,a+'\n{Kind::R,{143,109},{120000,0}},\n{Kind::R,{32,109},{2700000,0}},'))
+          PY
+          g++ -O3 -std=c++17 -fno-math-errno 1176-blue-stripe/realtime/lowfreq.cpp -o lowfreq
+          set -o pipefail
+          ./lowfreq ${{ matrix.ratio }} 1 2>&1 | tee report/results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: candidate-20Hz-${{ matrix.ratio }}
+          path: report
