@@ -1,0 +1,52 @@
+name: 1176 phase-resolved fast attack comparison
+on:
+  push:
+    branches: [1176-factory-bench-20261230]
+    paths: ['.github/workflows/1176-phase-attack.yml']
+  workflow_dispatch:
+jobs:
+  attack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [stock, later-detector, early-ratio]
+        knob: [1,0,0.5]
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p=Path('1176-blue-stripe/realtime/netlist_generated.hpp')
+          s=p.read_text()
+          def rep(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          v=os.environ['VARIANT']
+          if v=='later-detector':
+              rep('{Kind::R,{139,142},{620,0}},','{Kind::R,{139,142},{1200,0}},')
+              rep('{Kind::RV,{139,142},{620,5.0000000000000002e-05}},','{Kind::RV,{139,142},{1200,5.0000000000000002e-05}},')
+              rep('{Kind::R,{139,142},{25000,5}},','{Kind::R,{139,142},{25000,5}},\n{Kind::C,{139,142},{1.2e-8}},')
+          if v=='early-ratio':
+              rep('{Kind::R,{103,104},{68000,0}},','{Kind::R,{103,104},{130000,0}},')
+              rep('{Kind::RV,{103,104},{68000,0.00012827562388899999}},','{Kind::RV,{103,104},{130000,0.00012827562388899999}},')
+              rep('{Kind::R,{42,104},{47000,0}},','{Kind::R,{42,104},{0.01,0}},')
+              rep('{Kind::RV,{42,104},{47000,0.000117046850056}},','{Kind::RV,{42,104},{0.01,0}},')
+              rep('{Kind::R,{101,0},{47000,0}},','{Kind::R,{101,0},{68000,0}},')
+              rep('{Kind::RV,{101,0},{47000,0.000117046850056}},','{Kind::RV,{101,0},{68000,0.000117046850056}},')
+          p.write_text(s)
+          PY
+          mkdir -p report
+          g++ -std=c++17 -O3 -fno-math-errno 1176-blue-stripe/realtime/attackphase.cpp -o attackphase
+          set -o pipefail
+          ./attackphase ${{ matrix.knob }} 12 2>&1 | tee report/results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase-${{ matrix.variant }}-${{ matrix.knob }}
+          path: report
