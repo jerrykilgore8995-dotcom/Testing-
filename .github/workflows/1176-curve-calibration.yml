@@ -1,0 +1,48 @@
+name: 1176 curve operating point calibration
+on:
+  push:
+    paths:
+      - '.github/workflows/1176-curve-calibration.yml'
+jobs:
+  fit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        input: [0.45,0.50,0.55,0.60,0.65,0.70]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd 1176-blue-stripe/realtime
+          sed 's/initializeControls(.5,out/initializeControls(atof(argv[8]),out/' hardware_validation.cpp > calibration.cpp
+          g++ -std=c++17 -O3 -fno-math-errno calibration.cpp -o calibration
+      - run: |
+          mkdir -p report
+          python3 - <<'PY'
+          import subprocess,csv,math
+          knob=${{ matrix.input }}
+          def run(o,l,r=4,g=0,t=1):
+              return list(map(float,subprocess.check_output(['1176-blue-stripe/realtime/calibration',*map(str,[o,l,1000,t,r,g,2,knob])],text=True).strip().split(',')))
+          ref=[[-.44,-.37,-9.99,-9.22,-9.02,-7.9],[-2.11,-2.03,-10.27,-9.39,-9.14,-7.98],[-4.01,-3.89,-10.58,-9.58,-9.28,-8.06],[-6.05,-5.92,-10.95,-9.82,-9.44,-8.14],[-7.94,-7.8,-11.34,-10.09,-9.62,-8.28],[-9.99,-9.84,-11.87,-10.52,-10.06,-9.86],[-12,-11.86,-12.62,-11.86,-11.86,-11.86],[-14.96,-14.84,-14.86,-14.84,-14.84,-14.84]]
+          lo,hi=.00001,1.
+          for _ in range(16):
+              m=(lo+hi)/2
+              if run(m,-14.96)[1]>-14.84:hi=m
+              else:lo=m
+          o=(lo+hi)/2
+          errors=[]
+          with open('report/fit.csv','w') as f:
+              w=csv.writer(f);w.writerow(['input_knob','output_knob','generator_dBu','ratio','reference_GR','model_GR','GR_error','reference_output','model_output','failed_steps'])
+              for row in ref:
+                  base=run(o,row[0],t=10)
+                  for i,r in enumerate([4,8,12,20],2):
+                      a=run(o,row[0],r,1,10)
+                      target=row[1]-row[i];actual=base[1]-a[1];e=actual-target;errors.append(e)
+                      z=[knob,o,row[0],r,target,actual,e,row[i],a[1],a[4]+base[4]]
+                      w.writerow(z);print(z,flush=True)
+          print('GR RMSE',knob,o,math.sqrt(sum(e*e for e in errors)/len(errors)),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: calibration-${{ matrix.input }}
+          path: report
