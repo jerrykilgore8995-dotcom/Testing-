@@ -61,17 +61,17 @@ inline D2 depletion(D2 v,double c,double phi,double m,double fc){
  const double cf=c*std::pow(a,-m); D2 dv=v-vf;
  return qf+cf*dv+.5*cf*m/(phi*a)*dv*dv;
 }
-struct Step {int r,c;std::vector<int> rows,cols;};
+struct Step {int r,c;std::vector<int> rows,cols;double inv=0;};
 class Solver {
  using Vec=std::array<double,N>;
  using Mat=std::array<double,N*N>;
  Vec x{},rhs{},delta{},last{},last2{};
  Mat jac{};
- std::array<std::array<double,2>,ND> q1{},q2{};
+ std::array<std::array<double,2>,ND> q1{};
  std::array<std::array<double,2>,ND> qNow{},qa{},qb{},iPrev{};
  struct Plan {std::vector<Step> order;std::vector<int> reset;};
  Plan scratch;std::array<Plan,10> plans;std::array<bool,10> planValid{};Plan* active=&scratch;bool plansReady=false;
- double rate=0,alpha=0,mainsPhase=0,mainsCos=1;
+ double rate=0,alpha=0,mainsPhase=0,mainsCos=1;double prevInput=0,prevD=0,prevD2=0,cor=0,pwr=0;
  bool dc=true, buildJac=true; int age=0;
  int iterations=0,failures=0,retries=0;std::array<double,18> ctrlG{};
  inline double& A(int r,int c){return jac[r*N+c];}
@@ -168,7 +168,7 @@ class Solver {
  }
  bool linSolve(bool factor){
    for(auto &s:active->order){
-     const double p=A(s.r,s.c);if(!std::isfinite(p)||std::abs(p)<1e-18){ if(failures==0)std::fprintf(stderr,"pivot failed %s/%s %.8g\n",names[s.r],names[s.c],p);return false;}const double inv=1/p;
+     if(factor){const double p=A(s.r,s.c);if(!std::isfinite(p)||std::abs(p)<1e-18)return false;s.inv=1/p;}const double inv=s.inv;
      for(int i:s.rows){
        const double z=factor?A(i,s.c)*inv:A(i,s.c); if(z==0)continue;
        double* row=&A(i,0);const double* piv=&A(s.r,0);
@@ -176,7 +176,7 @@ class Solver {
        rhs[i]-=z*rhs[s.r];
      }
    }
-   for(auto it=active->order.rbegin();it!=active->order.rend();++it){auto &s=*it;double z=rhs[s.r];for(int j:s.cols)z-=A(s.r,j)*delta[j];delta[s.c]=z/A(s.r,s.c);}
+   for(auto it=active->order.rbegin();it!=active->order.rend();++it){auto &s=*it;double z=rhs[s.r];for(int j:s.cols)z-=A(s.r,j)*delta[j];delta[s.c]=z*s.inv;}
    return true;
  }
  // Update committed charge to the accepted Newton point, using the exact
@@ -250,7 +250,7 @@ class Solver {
    }
    return false;
  }
- void commit(){for(int i=0;i<ND;++i)for(int j=0;j<2;++j)iPrev[i][j]=alpha*(qNow[i][j]-q1[i][j])-iPrev[i][j];q2=q1;q1=qNow;}
+ void commit(){for(int i=0;i<ND;++i)for(int j=0;j<2;++j)iPrev[i][j]=alpha*(qNow[i][j]-q1[i][j])-iPrev[i][j];q1=qNow;}
  public:
  // Pot fractions refer to the actual electrical tracks in the SPICE bench.
  // Input follows the independent measured two-deck equivalent from controls.py.
@@ -272,7 +272,7 @@ class Solver {
    mainsPhase=0;mainsCos=1; dc=true; age=0;
    try {setupOrder();if(!solve(0,400,true)){dc=false;return false;}}
    catch(const std::exception&){dc=false;return false;}
-   q1=q2=qNow;iPrev={};last=last2=x;dc=false;age=0;
+   q1=qNow;iPrev={};last=last2=x;dc=false;age=0;
    try {setupOrder();}catch(const std::exception&){return false;}
    return true;
  }
@@ -295,11 +295,15 @@ class Solver {
     for(auto& d:devices)if(d.kind==Kind::R&&d.n[1]&&x[d.n[1]]==0&&x[d.n[0]]!=0&&d.p[0]<=10)x[d.n[1]]=x[d.n[0]];
     // Transient symbolic structure; exact numeric DC solve uses same order
     // only when the capacitors are connected as initial charge companions.
-    dc=false;stamp(0);q1=q2=qNow;iPrev={};setupOrder();
+    dc=false;stamp(0);q1=qNow;iPrev={};setupOrder();
     for(int i=0;i<32;++i)if(!solve(0,100)){++failures;break;}else{commit();} last=last2=x;
  }
  double process(double input){
-   mainsPhase+=2*3.141592653589793*60/rate;if(mainsPhase>=2*3.141592653589793)mainsPhase-=2*3.141592653589793;mainsCos=std::cos(mainsPhase);auto prev=x;for(int i=1;i<N;++i)x[i]+=2*x[i]-3*last[i]+last2[i];if(!solve(input,20)){++retries;x=prev;age=0;if(!solve(input,90,true)){x=prev;age=0;++failures;return x[outNode];}}
+   mainsPhase+=2*3.141592653589793*60/rate;if(mainsPhase>=2*3.141592653589793)mainsPhase-=2*3.141592653589793;mainsCos=std::cos(mainsPhase);// The extrapolator only supplies a Newton initial guess. It does not
+   // change any device law or the accepted implicit circuit equations.
+   double d=input-prevInput;cor=.96*cor+.04*prevD*(d+prevD2);pwr=.96*pwr+.04*prevD*prevD;
+   double k=pwr>1e-15?std::clamp(cor/pwr,0.,2.):2.;prevInput=input;prevD2=prevD;prevD=d;
+   auto prev=x;for(int i=1;i<N;++i)x[i]+=k*(x[i]-last[i])-(last[i]-last2[i]);if(!solve(input,20)){++retries;x=prev;age=0;if(!solve(input,90,true)){x=prev;age=0;++failures;return x[outNode];}}
    last2=last;last=prev;commit();return x[outNode];
  }
  double cv()const{return x[cvNode];}
