@@ -1,0 +1,7 @@
+* FD333 vintage F-V range center least-squares fit, 6pF max, 150V breakdown.
+.model FD333_REQUIRED D(IS=5.40131734477e-12 N=1.389947826 RS=0.4252529681 CJO=6p BV=150 IBV=100u)
+* 1N4004 rectifier card, replacement for vintage TS4 750mA 400PIV.
+.model TS4_REQUIRED D(IS=18.8n N=2 RS=.0286 CJO=30p M=.333 VJ=.7 TT=2.23u BV=400 IBV=10u)
+* Datasheet-point equivalent Zeners: BV defined at test current in ngspice.
+.model Z30_REQUIRED D(IS=10n N=1 RS=7.697734363 BV=29.34569258 IBV=85m)
+.model Z10_REQUIRED D(IS=10n N=1 RS=5.972296835 BV=9.850692579 IBV=25m)

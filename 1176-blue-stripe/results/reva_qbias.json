@@ -1,0 +1,12 @@
+{
+  "input_rotation": 0.5,
+  "output_rotation": 0.09526039430408902,
+  "bias": 0.18867540559984955,
+  "reference_dbu": 10.999999777329732,
+  "calibrated_dbu": 9.99999876643377,
+  "source_dbu": 0,
+  "ratio": 20,
+  "attack_off": true,
+  "release_fastest": true,
+  "drop_db": 1.0000010108959625
+}

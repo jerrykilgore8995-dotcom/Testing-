@@ -1,0 +1,197 @@
+* Original UA 1176 factory drawing, PDF page 48 (1-based), nominal parts.
+* Blocks do not imply validated complete netlist. See README and ledger.
+* Missing model names intentionally unresolved: no silent replacements.
+* Attenuator knob law not established. Set actual bridge and shunt resistance.
+.subckt ATTENUATOR INP INM PRI params: RBRIDGE=1 RSHUNT=1Meg
+R1A INP PRI {RBRIDGE}
+R2 INP AT 620
+R3 AT PRI 620
+R1B AT INM {RSHUNT}
+.ends ATTENUATOR
+
+* Original input transformer secondary and gain-reduction network.
+* FET model replaceable via cloning this subcircuit and changing J1 card.
+.subckt GR_CELL SEC CV GR GND
+R4 SEC GND 270
+R5 SEC GR 27k
+C1 GR C1B .15u
+R6 C1B GATE 560k
+R7 GATE CV 560k
+C22 CV GND .012u
+J1 GR GATE GND FET_5457_CAND
+.ends GR_CELL
+
+* Measured service-equivalent FET option; not original U2244 identification.
+.subckt GR_CELL_MATCHED SEC CV GR GND
+R4 SEC GND 270
+R5 SEC GR 27k
+C1 GR C1B .15u
+R6 C1B GATE 560k
+R7 GATE CV 560k
+C22 CV GND .012u
+J1 GR GATE GND Q1_MATCHED_1
+.ends GR_CELL_MATCHED
+
+* Preamp, Q2/Q3; unresolved R8 and C7 passed explicitly (no default).
+* Q2 candidate not validated. C3/c4/c5 read from scan; verify obscured correction slashes.
+.subckt PREAMP GR PAOUT V30 GND params: R8VAL=0 C7VAL=0
+C2 GR C2B .15u
+R8 C2B G2 {R8VAL}
+R9 D2 G2 3.9Meg
+R10 G2 GND 2.2Meg
+J2 D2 G2 S2 FET_5457_CAND
+R11 S2 S2T 10k
+C3 S2 S2T 6.4u
+R12 S2T GND 1k
+R13 VP D2 47k
+Q3 C3N D2 E3 BJT_3707_CAND
+R14 VP C3N 22k
+R15 E3 GND 20k
+C5 E3 GND 80u
+R16 C3N S2T 47k
+C6 C3N S2T 33p
+R17 V30 VP 8.2k
+C4 VP GND 80u
+C7 C3N PAOUT {C7VAL}
+.ends PREAMP
+
+* Output amplifier. Transformer exposed as electrical terminals (not an ideal gain).
+* C10 must be supplied from archival verification, R30 physically selected.
+* DCR, core, feedback polarity and dynamic loading must come from T2 model.
+.subckt LINEAMP WIPER COL EMIT EMITRET SLATE V30 GND params: C10VAL=1u R30VAL=120k
+C8 WIPER G4 .15u
+R24 D4 G4 15Meg
+R25 G4 GND 3.3Meg
+J4 D4 G4 S4 FET_5457_CAND
+R26 VL D4 33k
+R27 S4 ST4 12k
+C9 S4 ST4 6.4u
+R28 ST4 GND 560
+C10 D4 B5 {C10VAL}
+R29 COL B5 1.2Meg
+C11 COL B5 47p
+R30 B5 D30 {R30VAL}
+D1 D30 GND D_1N914_CAND
+Q5 VL B5 B6 BJT_3707_CAND
+Q6 COL B6 EMIT BJT_3053_CAND
+R35 V30 VL 8.2k
+C12 VL GND 80u
+R32 EMITRET GND 39
+C14 EMIT GND .033u
+R33 COL SNUB 560
+C15 SNUB SLATE .0047u
+R34 SLATE ST4 8.2k
+C16 SLATE ST4 33p
+.ends LINEAMP
+
+* Sidechain differential-output amplifier, only; rectification and timing separate.
+.subckt CONTROLAMP SCIN RECT1 RECT2 V30 GND params: R45VAL=560k
+C17 SCIN B7 1u
+R36 C7N B7 1Meg
+R37 B7 GND 560k
+Q7 C7N B7 E7 BJT_3707_CAND
+R38 VS C7N 47k
+Q8 V30 C7N E8 BJT_3707_CAND
+R39 E7 ET8 4.7k
+R40 E8 ET8 2.4k
+R41 ET8 GND 270
+R42 E8 B9 180k
+R43 B9 ET10 47k
+R45 B9 ET10 {R45VAL}
+Q9 C9N B9 E9 BJT_3707_CAND
+R46 E7 E10 22k
+R47 VS C9N 47k
+Q10 V30 C9N E10 BJT_3707_CAND
+R48 E9 ET10 8.2k
+R49 E10 ET10 2.4k
+R50 ET10 GND 180
+R51 V30 VS 8.2k
+C18 VS GND 80u
+C19 E10 RECT1 6.4u
+C20 E8 RECT2 6.4u
+.ends CONTROLAMP
+
+* PSU, original topology from factory drawing. Transformer secondary center tap = GND.
+* TS4 rectifier and 30/10 V zener cards deliberately undefined pending model fit.
+* Capacitor ESR and aging not yet modeled; nominal capacitance only.
+.subckt PSU AC1 AC2 V30 VN10 GND
+D4 AC1 RAWP TS4_REQUIRED
+D5 AC2 RAWP TS4_REQUIRED
+D6 RAWN AC2 TS4_REQUIRED
+D7 RAWN AC1 TS4_REQUIRED
+C23 RAWP GND 2000u
+R80 RAWP V30 250
+C24 V30 GND 2000u
+D8 GND V30 Z30_REQUIRED
+R81 RAWN NMID 1.5k
+C25 GND NMID 2000u
+R82 NMID VN10 1k
+C26 GND VN10 2000u
+D9 VN10 GND Z10_REQUIRED
+.ends PSU
+
+* Ratio ladder contact taps exposed; close matching contacts externally.
+* R22 scan appears 56k; verify against better original scan before acceptance.
+.subckt RATIO_LADDERS PAOUT A4 A8 A12 A20 B4 B8 B12 B20 QBIAS VN10 GND params: R22VAL=56k
+R21 A4 A8 56k
+R20 A8 A12 56k
+R19 A12 A20 130k
+VTOP PAOUT A20 0
+R22 A4 GND {R22VAL}
+VBASE QBIAS B4 0
+R61 B4 B8 470
+R62 B8 B12 470
+R63 B12 B20 2.7k
+R64 B20 VN10 1.2k
+.ends RATIO_LADDERS
+
+* Documented physical anti-pop modification. All other original components retained.
+.subckt RATIO_POP_MOD PAOUT A4 A8 A12 A20 B4 B8 B12 B20 QBIAS VN10 GND params: R22VAL=56k
+R21 A4 A8 56k
+R20 A8 A12 56k
+R19 A12 A20 68k
+R78 PAOUT A20 47k
+R22 A4 GND {R22VAL}
+VBASE QBIAS B4 0
+R61 B4 B8 470
+R62 B8 B12 470
+R63 B12 B20 2.7k
+R64 B20 VN10 1.2k
+.ends RATIO_POP_MOD
+
+* Later Blue Stripe switchboard resistor values (factory serial 125+ drawing
+* and owner transcription GroupDIY post #54). Retrofit on 101-125 host:
+* keep original detector/Q-bias network, not a complete Rev AB circuit.
+.subckt RATIO_BLUE_STRIPE_LATER PAOUT A4 A8 A12 A20 B4 B8 B12 B20 QBIAS VN10 GND
+R21 A4 A8 56k
+R20 A8 A12 56k
+R19 A12 A20 68k
+R78 PAOUT A20 47k
+R22 A4 GND 47k
+R58 QBIAS B4 120
+R61 B4 B8 470
+R62 B8 B12 470
+R63 B12 B20 1.5k
+R64 B20 VN10 2.2k
+.ends RATIO_BLUE_STRIPE_LATER
+
+* Rectifier and time network; resistance values taken from original scan.
+* Positions are electrical fractions, not calibrated front panel positions.
+* THRESH = selected DC ratio ladder tap; CV attached to 0.22u in GR_CELL.
+* Contact and capacitor technology pending; no arbitrary equivalents.
+.subckt DETECTOR A B THRESH QBIAS CV VN10 GND params: ATT=.5 REL=.5 BIAS=.5
+R52 A THRESH 47k
+R53 THRESH B 47k
+C21 GND THRESH 80u
+D2 A DET FD333_REQUIRED
+D3 B DET FD333_REQUIRED
+R54 DET ATW 12k
+R55A DET ATW {max(1m,25000*ATT)}
+R55B ATW CV {max(1m,25000*(1-ATT))}
+R56A CV RLW {max(1m,5Meg*REL)}
+R56B RLW QBIAS {max(1m,5Meg*(1-REL))}
+R57 RLW QBIAS 270k
+R59A GND QBIAS {max(1m,2000*BIAS)}
+R59B QBIAS R58N {max(1m,2000*(1-BIAS))}
+R58 R58N VN10 3.9k
+.ends DETECTOR

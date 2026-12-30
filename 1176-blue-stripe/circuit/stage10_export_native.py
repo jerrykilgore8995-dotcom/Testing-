@@ -1,0 +1,135 @@
+"""Flatten the actual SPICE circuit into C++ MNA device records (no transfer fitting).
+Export fixed-control, nominal-rail stage 10 reference. Output load as circuit.
+"""
+import os,sys,re,json,math
+from pathlib import Path
+from build_closed_loop import netlist,SP,P
+from ngspice_runner import Spice
+from scipy.optimize import brentq
+import numpy as np
+os.chdir(SP)
+board=sys.argv[1] if len(sys.argv)>1 else 'original'
+ratio=int(sys.argv[2]) if len(sys.argv)>2 else 4
+physical=('physical' in sys.argv[3:]); runtime=('runtime' in sys.argv[3:])
+r=json.loads((P/'results'/f'stage9_full_exact_{ratio}.json').read_text())
+def source(b,dbu=-100,gr=True):
+    n=netlist(ratio=ratio,rotation=r['rotation'],output=r['output_rotation'],bias=b,dbu=dbu,gr=gr,attack=1,release=0,components=True,psu=physical,native_magnetic=True,fet_profile='onsemi_region',ratio_board=board)
+    if runtime and gr:
+        contacts=[]
+        for k in (4,8,12,20):
+            if k!=ratio:contacts += [f'RSW_A{k} A{k} SCIN 1e15',f'RSW_B{k} B{k} THRESH 1e15']
+        n=n.replace('.end\n','\n'.join(contacts+['RSCINPUT SCIN 0 1e15','.end'])+'\n')
+    return n
+s=Spice();bench=SP/'stage10_native_ref.cir'
+def gain(b):
+    bench.write_text(source(b,gr=False));s.source(bench);s.cmd('ac lin 1 1000 1000');return 20*np.log10(abs(s.vec('v(blue)')[0]))
+bias=json.loads((P/'results'/'reva_qbias.json').read_text())['bias']
+bench.write_text(source(bias));s.source(bench);s.cmd('op')
+def lines(t):return [re.sub(r'\s+',' ',x.strip()) for x in re.sub(r'\n\s*\+\s*',' ',t).splitlines() if x.strip() and not x.lstrip().startswith('*')]
+def num(s):
+    m=re.fullmatch(r'([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?)(meg|[fpnumkg])?',s.lower())
+    if not m:raise ValueError(s)
+    return float(m[1])*{None:1,'f':1e-15,'p':1e-12,'n':1e-9,'u':1e-6,'m':1e-3,'k':1e3,'meg':1e6,'g':1e9}[m[2]]
+lib={};models={}
+def params(s):return {k.upper():num(v) for k,v in re.findall(r'(\w+)\s*=\s*([-+.\d]+(?:e[-+]?\d+)?(?:meg|[fpnumkg])?)',s,re.I)}
+for f in re.findall(r'^\.include (\S+)',bench.read_text(),re.M):
+    sub=None
+    for l in lines((SP/f).read_text()):
+        if l.startswith('.subckt'):
+            a=l.split(' params:');p=a[0].split();sub=p[1].upper();lib[sub]=(p[2:],params(a[1]) if len(a)>1 else {},[])
+        elif l.startswith('.ends'):sub=None
+        elif l.startswith('.model'):
+            m=re.match(r'\.model (\S+) (\w+)\((.*)\)',l,re.I)
+            if m:models[m[1].upper()]=params(m[3])
+        elif sub:lib[sub][2].append(l)
+nodes={'0':0};branch={};dev=[];pwl=[];internal={}
+def node(s):return nodes.setdefault(s,len(nodes))
+def add(kind,ns,v=(),ident=''):
+    dev.append((kind,ns,list(v),ident))
+def val(s,par):
+    if s.startswith('{'):
+        q=s[1:-1].upper().replace('1M,','0.001,').replace('5MEG','5000000').replace('120K','120000')
+        return float(eval(q,{'__builtins__':{},'MAX':max},par))
+    return num(s)
+def flatten(seq,prefix='',ports={},par={}):
+    def n(x):
+        x=x.upper()
+        return node(ports.get(x,'0' if x=='0' else prefix+x))
+    def intrinsic(name,terminal,z,r):
+        if r:
+            a=node(name+'#'+z);internal[a]=terminal;add('R',[terminal,a],[r]);return a
+        return terminal
+    for l in seq:
+        if l.startswith('.') or not l:continue
+        p=l.split();name=prefix+p[0].upper();kind=name[len(prefix)]
+        if kind=='X':
+            k=p.index('params:') if 'params:' in p else len(p)
+            sub=p[k-1].upper()
+            ports2,pa,body=lib[sub]
+            flatten(body,name+'.',{k.upper():(n(v),list(nodes.keys()))[1][n(v)] for k,v in zip(ports2,p[1:k-1])},pa|params(' '.join(p[k+1:])))
+        elif kind=='R':
+            var={'XATT.R1A':1,'XATT.R1B':2,'R23A':3,'R23B':4,'XDET.R55A':5,'XDET.R55B':6,'XDET.R56A':7,'XDET.R56B':8,'RSCINPUT':17}
+            for j,rr in enumerate((4,8,12,20)):
+                var[f'RSW_A{rr}']=9+j;var[f'RSW_B{rr}']=13+j
+            add('R',[n(p[1]),n(p[2])],[val(p[3],par),var.get(name,0) if runtime else 0],name)
+        elif kind=='C':
+            if p[3].startswith("Q="):
+                match=re.search(r"Q='([^']+)'",l);a=re.findall(r'((?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?)\*',match[1]);assert len(a)==3,(l,a)
+                add('CQ',[n(p[1]),n(p[2])],list(map(float,a)),name)
+            else:add('C',[n(p[1]),n(p[2])],[val(p[3],par)],name)
+        elif kind=='B':
+            if '_VC' in name:
+                m=re.search(r'/([\d.e+-]+)\*\(1/\(1-([\d.e+-]+)\*abs',l)
+                add('RV',[n(p[1]),n(p[2])],list(map(float,m.groups())),name)
+            elif name.endswith('BMAG'):
+                a=n('FLUX')
+                if 'pwl' in l.lower():
+                    xy=list(map(float,re.search(r'pwl\(v\(FLUX\),\s*(.*)\)',l,re.I)[1].split(',')));idx=len(pwl);pwl.extend(zip(xy[::2],xy[1::2]));add('PWL',[n(p[1]),n(p[2]),a],[idx,len(xy)//2],name)
+                else:
+                    m=re.search(r'V\(FLUX\)/([\d.e+-]+)\+([\d.e+-]+)\*',l,re.I)
+                    add('MAG',[n(p[1]),n(p[2]),a],list(map(float,m.groups())),name)
+            else:raise ValueError(l)
+        elif kind in ('V','L','E'):
+            # Branch IDs allocated after nodes for MNA.
+            branch[name]=len(branch)
+            ns=[n(p[1]),n(p[2]),'@'+name]
+            if kind=='E':ns += [n(p[3]),n(p[4])];value=val(p[5],par)
+            elif name=='VIN':value=0
+            elif name in ('VAC1','VAC2'):value=val(p[4],par);kind='ACV'
+            else:value=val(p[3],par)
+            add(kind,ns,[value],name)
+        elif kind=='F':add('F',[n(p[1]),n(p[2]),'@'+prefix+p[3].upper()],[val(p[4],par)],name)
+        elif kind=='G':add('G',[n(p[1]),n(p[2]),n(p[3]),n(p[4])],[val(p[5],par)],name)
+        elif kind=='J':
+            m=models[p[4].upper()]; d,g,ss=map(n,p[1:4]);d=intrinsic(name,d,'D',m.get('RD',0));ss=intrinsic(name,ss,'S',m.get('RS',0))
+            add('J',[d,g,ss],[m.get(k,df) for k,df in [('VTO',-2),('BETA',1e-4),('LAMBDA',0),('IS',1e-14),('N',1),('CGS',0),('CGD',0),('PB',1),('M',.5),('FC',.5)]],name)
+        elif kind=='Q':
+            m=models[p[4].upper()];c,b,e=map(n,p[1:4]);c=intrinsic(name,c,'C',m.get('RC',0));b=intrinsic(name,b,'B',m.get('RB',0));e=intrinsic(name,e,'E',m.get('RE',0))
+            add('Q',[c,b,e],[((m.get(k,df) or df) if k in ('IKF','IKR','VAF','VAR') else m.get(k,df)) for k,df in [('IS',1e-16),('BF',100),('BR',1),('VAF',1e30),('VAR',1e30),('IKF',1e30),('IKR',1e30),('NF',1),('NR',1),('ISE',0),('ISC',0),('NE',1.5),('NC',2),('CJE',0),('VJE',.75),('MJE',.33),('CJC',0),('VJC',.75),('MJC',.33),('FC',.5),('TF',0),('TR',0),('ITF',0),('VTF',0),('XTF',0)]],name)
+        elif kind=='D':
+            m=models[p[3].upper()];a,b=map(n,p[1:3]);a=intrinsic(name,a,'A',m.get('RS',0))
+            add('D',[a,b],[m.get(k,df) for k,df in [('IS',1e-14),('N',1),('CJO',0),('VJ',1),('M',.5),('FC',.5),('TT',0),('BV',1e30),('IBV',1e-3)]],name)
+        else:raise ValueError(l)
+flatten(lines(bench.read_text())[1:])
+N=len(nodes)+len(branch)
+def ix(x):return len(nodes)+branch[x[1:]] if isinstance(x,str) else x
+def initial(name):
+    if name=='0':return 0
+    if '#' in name:name=name.split('#')[0]+{'D':'#drain','S':'#source','C':'#collector','B':'#base','E':'#emitter','A':'#internal'}[name[-1]]
+    try:return float(s.vec('v('+name.lower()+')')[0])
+    except ValueError:return 0
+x=[initial(n) for n in nodes]
+for a,terminal in internal.items():x[a]=x[terminal]
+for b in branch:
+    parts=b.lower().split('.'); key=(parts[-1][0]+'.'+b.lower()) if len(parts)>1 else b.lower()
+    try:x.append(float(s.vec(key+'#branch')[0]))
+    except ValueError:x.append(0)
+def ar(a):return '{'+','.join(f'{v:.17g}' if isinstance(v,(int,float,np.float64)) else str(v) for v in a)+'}'
+header=P/'realtime'/'netlist_generated.hpp'
+header.write_text('// stage 10 generated from '+board+' ratio '+str(ratio)+(' physical rails' if physical else ' nominal rails')+'\n'+f'constexpr bool runtimeControls={str(runtime).lower()}; constexpr double initialInput={r["rotation"]:.17g},initialOutput={r["output_rotation"]:.17g}; constexpr int initialRatio={ratio}; constexpr int N={N}; constexpr int Nnode={len(nodes)}; constexpr int outNode={nodes["BLUE"]}; constexpr int cvNode={nodes["CV"]}; constexpr int inputBranch={len(nodes)+branch["VIN"]};\n'+
+    'static const double dcInitial[N]='+ar(x)+';\nstatic const char* names[N]={'+','.join('"'+n+'"' for n in [*nodes,*branch])+'};\nstatic const double curve[][2]={'+','.join(ar(v) for v in pwl)+'};\n'+
+    'static constexpr Device devices[]={\n'+',\n'.join('{Kind::'+k+','+ar([ix(a) for a in ns])+','+ar(v)+'}' for k,ns,v,name in dev)+'\n};\n')
+print('export',N,'unknowns',len(dev),'devices',len(pwl),'PWL points','bias',bias)
+# Native SPICE steady reference for matching fixed controls.
+bench.write_text(source(bias,-18));s.source(bench);s.cmd('tran 2u .2 0 2u')
+t=s.vec('time');v=s.vec('v(blue)');c=s.vec('v(cv)');np.savetxt(P/'results'/('stage10_native_spice_physical_r'+str(ratio)+('_runtime' if runtime else '')+'.csv' if physical else 'stage10_native_spice_nominal_r'+str(ratio)+'.csv'),np.column_stack([t[::10],v[::10],c[::10]]),delimiter=',',header='time_s,output_V,cv_V',comments='')

@@ -1,0 +1,18 @@
+* CJ physical P-12 teardown electrical profile; nonlinear rating convention transferred from K-012.
+* 125pF common-mode interwinding measurement separate; fitted differential C from 275k resonance.
+.subckt T1_CJ_P12 P N SEC GND
+CP P N 7.80424082646961e-11
+RPRI P P1 33.4
+LL P1 P3 0.00429166710805085
+VP P3 P2 0
+EP P2 N MAG 0 1
+FP 0 MAG VP 1
+RSEC SEC S1 12.4
+VS S1 S2 0
+ES S2 GND MAG 0 0.63186077643909
+FS 0 MAG VS 0.63186077643909
+GFLUX 0 FLUX MAG 0 1
+CFLUX FLUX 0 1 IC=0
+RDC FLUX 0 1e12
+BMAG MAG 0 I=V(FLUX)/6.92648470322503+1134.57512207698*V(FLUX)*V(FLUX)*V(FLUX)
+.ends T1_CJ_P12

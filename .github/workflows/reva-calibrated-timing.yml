@@ -1,0 +1,69 @@
+name: Rev A calibrated timing sweep
+on:
+  push:
+    branches: [1176-blue-stripe-stage10]
+    paths:
+      - '1176-blue-stripe/realtime/netlist_generated.hpp'
+      - '1176-blue-stripe/realtime/reva_timing_sweep.cpp'
+      - '.github/workflows/reva-calibrated-timing.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  timing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        ratio: [4,8,12,20,0]
+        attack: [1,2,3,4,5,6,7]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native physical circuit timing bench
+        run: g++ -O3 -std=c++17 -fno-math-errno 1176-blue-stripe/realtime/reva_timing_sweep.cpp -o reva_timing_sweep
+      - name: Sweep seven release settings and seven target GR depths
+        run: ./reva_timing_sweep ${{ matrix.ratio }} ${{ matrix.attack }} timing-${{ matrix.ratio }}-${{ matrix.attack }}.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timing-${{ matrix.ratio }}-${{ matrix.attack }}
+          path: timing-*.csv
+          if-no-files-found: error
+  aggregate:
+    runs-on: ubuntu-latest
+    needs: timing
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: timing-*
+          merge-multiple: true
+          path: shards
+      - name: Collect coverage and preserve failed or unreachable rows
+        run: |
+          python - <<'PY'
+          import csv, glob, json, collections
+          paths=sorted(glob.glob('shards/timing-*.csv'))
+          rows=[]
+          for p in paths:
+              with open(p) as f: rows.extend(csv.DictReader(f))
+          if not rows: raise SystemExit('No measurements')
+          with open('reva-timing-full.csv','w') as f:
+              w=csv.DictWriter(f,fieldnames=rows[0]);w.writeheader();w.writerows(rows)
+          keys={(r['ratio'],r['attack_position'],r['release_position'],r['target_gr_db']) for r in rows}
+          report={'expected_rows':1715,'rows':len(rows),'unique_conditions':len(keys),'status_counts':dict(collections.Counter(r['status'] for r in rows))}
+          with open('reva-timing-coverage.json','w') as f: json.dump(report,f,indent=2)
+          print(report)
+          if len(keys)!=1715: raise SystemExit('Incomplete test matrix')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: RevA-full-timing-measurements
+          path: |
+            reva-timing-full.csv
+            reva-timing-coverage.json
+            1176-blue-stripe/results/reva_qbias.json
