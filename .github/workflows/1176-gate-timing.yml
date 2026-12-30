@@ -1,0 +1,98 @@
+name: 1176 equal-gate-resistor timing and preservation
+on:
+  push:
+    branches: [1176-factory-bench-20261230]
+    paths: ['.github/workflows/1176-gate-timing.yml']
+  workflow_dispatch:
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: [220000,100000,68000]
+        knob: [0,1]
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GATE: ${{ matrix.gate }}
+        run: |
+          mkdir -p report
+          cd 1176-blue-stripe/realtime
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          value=int(os.environ['GATE'])
+          p=Path('netlist_generated.hpp');s=p.read_text()
+          a='{Kind::R,{143,109},{270000,0}},'
+          assert s.count(a)==1
+          s=s.replace(a,a+'\n{Kind::R,{143,109},{120000,0}},\n{Kind::R,{32,109},{2700000,0}},')
+          for x,y in [(35,37),(37,32)]:
+              for kind,rest in [('R','0'),('RV','0.00018489128161999999')]:
+                  old=f'{{Kind::{kind},{{{x},{y}}},{{560000,{rest}}}}},'
+                  new=f'{{Kind::{kind},{{{x},{y}}},{{{value},{rest}}}}},'
+                  assert s.count(old)==1
+                  s=s.replace(old,new)
+          p.write_text(s)
+          p=Path('release_diag.cpp');p.write_text(p.read_text().replace('/560000./w',f'/{value}./w'))
+          PY
+          g++ -O3 -std=c++17 -fno-math-errno release_diag.cpp -o ../../diag
+          cd ../..
+          set -o pipefail
+          ./diag ${{ matrix.knob }} 5000000 83076.9230769 2700000 0 | tee report/results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-${{ matrix.gate }}-${{ matrix.knob }}
+          path: report
+  preservation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: [220000,100000,68000]
+        ratio: [4,8,12,20]
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GATE: ${{ matrix.gate }}
+        run: |
+          mkdir -p report
+          cd 1176-blue-stripe/realtime
+          g++ -O3 -std=c++17 -fno-math-errno preservation.cpp -o ../../stock
+          cd ../..
+          ./stock ${{ matrix.ratio }} 0 2000 > report/stock.csv
+          cd 1176-blue-stripe/realtime
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          value=int(os.environ['GATE'])
+          p=Path('netlist_generated.hpp');s=p.read_text()
+          a='{Kind::R,{143,109},{270000,0}},'
+          assert s.count(a)==1
+          s=s.replace(a,a+'\n{Kind::R,{143,109},{120000,0}},\n{Kind::R,{32,109},{2700000,0}},')
+          for x,y in [(35,37),(37,32)]:
+              for kind,rest in [('R','0'),('RV','0.00018489128161999999')]:
+                  old=f'{{Kind::{kind},{{{x},{y}}},{{560000,{rest}}}}},'
+                  new=f'{{Kind::{kind},{{{x},{y}}},{{{value},{rest}}}}},'
+                  assert s.count(old)==1
+                  s=s.replace(old,new)
+          p.write_text(s)
+          PY
+          g++ -O3 -std=c++17 -fno-math-errno preservation.cpp -o ../../candidate
+          cd ../..
+          ./candidate ${{ matrix.ratio }} 0 2000 > report/candidate.csv
+          python3 - <<'PY'
+          import csv, math
+          a=list(csv.DictReader(open('report/stock.csv')));b=list(csv.DictReader(open('report/candidate.csv')))
+          d=[float(y['output_dBu'])-float(x['output_dBu']) for x,y in zip(a,b)]
+          th=[float(y['THD_pct'])-float(x['THD_pct']) for x,y in zip(a,b)]
+          print('PRESERVATION,curve_rmse_dB=',math.sqrt(sum(v*v for v in d)/len(d)),'max_output_difference_dB=',max(map(abs,d)),'max_THD_difference_percentage_points=',max(map(abs,th)),'failed=',sum(int(x['failed']) for x in a+b))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-preservation-${{ matrix.gate }}-${{ matrix.ratio }}
+          path: report
