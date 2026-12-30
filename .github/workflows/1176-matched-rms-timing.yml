@@ -1,0 +1,198 @@
+name: Rev A versus AB - true RMS factory calibration and timing
+on:
+  push:
+    branches: [1176-factory-bench-20261230]
+    paths: ['.github/workflows/1176-matched-rms-timing.yml']
+  workflow_dispatch:
+jobs:
+  revision:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [A, AB]
+        test: [calibration, release-fast, release-slow, attack-fast, attack-slow]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify factory calibration with true RMS output voltage
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p report
+          cd report
+          cat > prepare.py <<'EOF_prepare_py'
+          from pathlib import Path
+          import sys
+          base=Path(sys.argv[1]);rev=sys.argv[2];out=Path(sys.argv[3]);out.mkdir(parents=True,exist_ok=True)
+          s=(base/'netlist_generated.hpp').read_text()
+          # Q-bias is the existing 2k trimmer, independently adjusted; no component changes.
+          s=s.replace('{Kind::R,{0,109},{371.41813635658275,0}}','{Kind::R,{0,109},{371.41813635658275,18}}').replace('{Kind::R,{109,144},{1628.5818636434174,0}}','{Kind::R,{109,144},{1628.5818636434174,19}}')
+          assert '{371.41813635658275,18}' in s
+          def r(n1,n2,old,new,short=False):
+           global s
+           for k in ['R','RV']:
+            before=f'{{Kind::{k},{{{n1},{n2}}},{{{old},'
+            after=f'{{Kind::{k},{{{n1},{n2}}},{{{new},'
+            assert before in s,before
+            s=s.replace(before,after)
+            if short and k=='RV':
+             import re
+             s=re.sub(r'\{Kind::RV,\{'+str(n1)+','+str(n2)+r'\},\{[^}]+\}\},\n','',s)
+          if rev=='A':
+           # Original serial 101–125: original audio ladder, original DC threshold ladder,
+           # original preamp already in source, original R54/no C27 already in source.
+           r(103,104,68000,130000)
+           r(42,104,47000,.01,True)
+           r(101,0,47000,68000)
+           r(109,105,120,.01,True)
+           r(107,108,1500,2700)
+           r(108,8,2200,1200)
+          elif rev=='AB':
+           # Serial 125–216: same C1,C22 and timing pots as A. Updated preamp and detector.
+           # Existing source already uses this revision's ratios/threshold ladder.
+           r(7,53,8200,4700)
+           r(48,51,10000,9100)
+           r(51,0,1000,2200)
+           r(54,51,47000,100000)
+           r(139,142,620,1200)
+           s=s.replace('{Kind::R,{139,142},{25000,5}},','{Kind::R,{139,142},{25000,5}},\n{Kind::C,{139,142},{1.2e-8}},')
+          else:raise ValueError(rev)
+          (out/'netlist_generated.hpp').write_text(s)
+          s=(base/'native_mna.hpp').read_text().replace('namespace native1176 {','namespace native1176 {\ninline double biasTrim=371.41813635658275;').replace('std::array<double,18> ctrlG{}','std::array<double,20> ctrlG{}').replace('ctrlG[17]=gr?0:1000;age=0;','ctrlG[17]=gr?0:1000;ctrlG[18]=1/std::clamp(biasTrim,.01,1999.99);ctrlG[19]=1/(2000-std::clamp(biasTrim,.01,1999.99));age=0;')
+          (out/'native_mna.hpp').write_text(s)
+          (out/'q1_channel.hpp').write_text((base/'q1_channel.hpp').read_text())
+          EOF_prepare_py
+          cat > audit.cpp <<'EOF_audit_cpp'
+          #include "native_mna.hpp"
+          #include <iostream>
+          #include <iomanip>
+          #include <fstream>
+          #include <vector>
+          #include <memory>
+          #include <cmath>
+          #include <cstdlib>
+          #include <algorithm>
+          using namespace std;
+          using native1176::Solver;
+          constexpr double rate=88200,pi=3.14159265358979323846;
+          double pk(double d){return sqrt(2.)*.775*pow(10.,d/20.);}
+          double db(double x){return 20*log10(max(1e-20,x/pk(0)));}
+          struct IQ{double a=0,b=0;int n=0;void add(double x,double p){a+=x*sin(p);b+=x*cos(p);++n;}double amp(){return n?2*hypot(a,b)/n:0;}};
+          struct C{double f=1000,dbu=0,gen=2*pk(0),i=.5,o=.5,rel=0;int ratio=20;};
+          struct M{double in,out,cell,cv,gate,thd;int fail;};
+          M measure(C c,bool comp,double sec=.25){
+           Solver s(rate);if(!s.initializeControls(c.i,c.o,1,c.rel,c.ratio,comp,false))throw runtime_error("DC init");
+           int n=lround(sec*rate),w=lround(.05*rate);
+           IQ in,y,cellin,cellout;IQ h[6];double cv=0,gate=0,mean=0,energy=0;
+           for(int k=0;k<n;k++){double ph=2*pi*c.f*k/rate;double v=s.process(c.gen*sin(ph));if(k>=n-w){in.add(s.nodeVoltage(2),ph);y.add(v,ph);mean+=v/w;energy+=v*v/w;cellin.add(s.nodeVoltage(24),ph);cellout.add(s.nodeVoltage(33),ph);cv+=s.cv()/w;gate+=s.nodeVoltage(37)/w;for(int j=2;j<=5;j++)h[j].add(v,j*ph);}}
+           double p=0;for(int j=2;j<=5;j++)p+=pow(h[j].amp(),2);
+           return {db(in.amp()),db(sqrt(2*max(1e-30,energy-mean*mean))),db(cellout.amp())-db(cellin.amp()),cv,gate,100*sqrt(p)/y.amp(),s.fails()};
+          }
+          M fit(C& c,bool comp,double sec=.25){auto m=measure(c,comp,sec);if(abs(m.in-c.dbu)>.015){c.gen*=pow(10.,(c.dbu-m.in)/20);m=measure(c,comp,sec);}return m;}
+          M fitout(C& c,bool comp,double goal,double sec=.25){
+           M m;
+           for(int j=0;j<5;j++){m=fit(c,comp,sec);if(abs(m.out-goal)<.025)break;c.o=clamp(c.o*pow(10.,(goal-m.out)/20),.001,.999);}
+           return m;
+          }
+          void attack(C c,double knob){
+           const double fs=705600.;
+           // At the burst carrier, establish the same actual jack amplitude and reference level.
+           double ref=0,terminal=0;int fails=0,startup=0;
+           for(int j=0;j<3;j++){
+            Solver m(fs);if(!m.initializeControls(c.i,c.o,1,0,20,true,false))throw runtime_error("DC init");
+            int f0=m.fails();startup+=f0;IQ in,out;int total=.35*fs,win=.03*fs;
+            for(int k=0;k<total;k++){double p=2*pi*20000*k/fs;double v=m.process(c.gen*sin(p));if(k>=total-win){in.add(m.nodeVoltage(2),p);out.add(v,p);}}
+            fails+=m.fails()-f0;ref=out.amp();terminal=db(in.amp());if(abs(terminal+10)<.015||j==2)break;c.gen*=pow(10.,(-10-terminal)/20);
+           }
+           int n=lround(.0025*fs);vector<double> env(n),cv(n),gv(n);int phases=12;
+           for(int j=0;j<phases;j++){
+            Solver m(fs);if(!m.initializeControls(c.i,c.o,knob,0,20,true,false))throw runtime_error("DC init");
+            int f0=m.fails();startup+=f0;double phase=2*pi*j/phases;
+            for(int k=0;k<n;k++){double y=m.process(c.gen*sin(2*pi*20000*k/fs+phase));env[k]+=2*y*y/phases;cv[k]+=m.cv()/phases;gv[k]+=m.nodeVoltage(37)/phases;}
+            fails+=m.fails()-f0;
+           }
+           for(double&x:env)x=sqrt(x);
+           int peakindex=0;for(int k=1;k<.0002*fs;k++)if(env[k]>env[peakindex])peakindex=k;
+           double t5=NAN,t10=NAN,tc=NAN;for(int k=peakindex+1;k<n;k++){double us=(k-peakindex)*1e6/fs;if(!isfinite(t10)&&abs(env[k]-ref)<=.1*ref)t10=us;if(!isfinite(t5)&&abs(env[k]-ref)<=.05*ref)t5=us;if(!isfinite(tc)&&env[k]<=ref)tc=us;}
+           int nbur=lround(.001*fs),mink=peakindex;for(int k=peakindex+1;k<nbur;k++)if(env[k]<env[mink])mink=k;
+           cout<<"ATTACK knob="<<knob<<" resolution_us="<<1e6/fs<<" terminal="<<terminal<<" ref_peak="<<ref<<" onset_peak="<<env[peakindex]<<" peak_to_min_1ms_us="<<(mink-peakindex)*1e6/fs<<" first_10pct_us="<<t10<<" first_5pct_us="<<t5<<" first_ref_cross_us="<<tc<<" failed="<<fails<<" startup="<<startup<<endl;
+           ofstream f("attack.csv");f<<"us,phase_envelope_peak,cv,gate\n";for(int k=0;k<n;k++)f<<k*1e6/fs<<","<<env[k]<<","<<cv[k]<<","<<gv[k]<<"\n";
+          }
+          int main(int argc,char**argv){
+           cout<<setprecision(9);
+           const double original=native1176::biasTrim;
+           C q;native1176::biasTrim=1500.;auto a=fitout(q,false,11);
+           // At the cutoff end the trimmer yields a more-negative gate. Check that cutoff is actually reached.
+           cout<<"CUTOFF bias="<<native1176::biasTrim<<" terminal="<<a.in<<" out="<<a.out<<" cell="<<a.cell<<" cv="<<a.cv<<" gate="<<a.gate<<" failures="<<a.fail<<endl;
+           native1176::biasTrim=original;auto b=fit(q,false);
+           cout<<"STOCK_BIAS bias="<<original<<" out="<<b.out<<" attenuation_from_cutoff="<<a.out-b.out<<" cell="<<b.cell<<" cv="<<b.cv<<" gate="<<b.gate<<" failures="<<b.fail<<endl;
+           double lo=100,hi=1500;M z;
+           for(int j=0;j<13;j++){native1176::biasTrim=(lo+hi)/2;z=fit(q,false);if(z.out>a.out-1)hi=native1176::biasTrim;else lo=native1176::biasTrim;}
+           native1176::biasTrim=(lo+hi)/2;z=fit(q,false);double calibrated=native1176::biasTrim;
+           cout<<"CAL_BIAS bias="<<calibrated<<" out="<<z.out<<" attenuation_from_cutoff="<<a.out-z.out<<" cell="<<z.cell<<" cv="<<z.cv<<" gate="<<z.gate<<" failures="<<z.fail<<endl;
+           // Factory meter tracking calibration at 1 kHz / 0 dBu: external meter +10 dBu OFF, 0 dBu ON.
+           C t; t.i=.5;t.o=.1;t.rel=0;M trackoff,trackon;
+           double lt=0,ht=1;for(int j=0;j<12;j++){
+             trackoff=fitout(t,false,10,.22);trackon=fit(t,true,.4);
+             double swing=trackoff.out-trackon.out;
+             if(abs(swing-10)<.035)break;
+             if(swing<10)lt=t.i;else ht=t.i;t.i=(lt+ht)/2;
+           }
+           cout<<"FACTORY_TRUE_RMS_METER_TRACKING i="<<t.i<<" o="<<t.o<<" terminal="<<trackon.in<<" off="<<trackoff.out<<" on="<<trackon.out<<" externalGR="<<trackoff.out-trackon.out<<" cellGR="<<trackoff.cell-trackon.cell<<" THDoff="<<trackoff.thd<<" THDon="<<trackon.thd<<" failed="<<trackoff.fail+trackon.fail<<endl;
+           if(argc<2)return 0;
+           if(atoi(argv[1])==0)native1176::biasTrim=original;
+           double rel=atof(argv[2]);
+           C c;c.f=2000;c.dbu=-10;c.gen=2*pk(-10);c.i=.93;c.o=.05;c.rel=0;
+           // Calibrate against actual output GR at safe levels: OFF +10, ON 0.
+           // Use same output setting, safe no-compression +10 dBu reference; independently refit input terminal.
+           double li=.5,hi2=.99999;
+           M off,on;
+           for(int j=0;j<10;j++){
+             off=fitout(c,false,10,.2);on=fit(c,true,.25);double g=off.out-on.out;
+             cerr<<"GR_CAL i="<<c.i<<" o="<<c.o<<" off="<<off.out<<" on="<<on.out<<" GR="<<g<<" cellGR="<<off.cell-on.cell<<endl;
+             if(abs(g-10)<.06)break;
+             if(g<10)li=c.i;else hi2=c.i;
+             c.i=(li+hi2)/2;
+           }
+           cout<<"TIMING_CAL bias="<<native1176::biasTrim<<" i="<<c.i<<" o="<<c.o<<" gen="<<c.gen<<" outputGR="<<off.out-on.out<<" cellGR="<<off.cell-on.cell<<" off="<<off.out<<" on="<<on.out<<" in="<<on.in<<" THDoff="<<off.thd<<" THDon="<<on.thd<<" failed="<<off.fail+on.fail<<endl;
+           // Procedure establishes fast release; retain calibrated input, change release only.
+           // Re-reference output to +10 while limiting, as specified on the timing sheet.
+           c.rel=(argc>3&&string(argv[3])=="attack")?0:rel;on=fitout(c,true,10,c.rel>.5?3.:.5);
+           cout<<"TEST_REFERENCE rel="<<rel<<" i="<<c.i<<" o="<<c.o<<" gen="<<c.gen<<" on="<<on.out<<" cv="<<on.cv<<" gate="<<on.gate<<" in="<<on.in<<endl;
+           if(argc>3&&string(argv[3])=="attack"){attack(c,rel);return 0;}
+           for(double pre:{.02,.1,1.,6.}){
+           if(argc>3&&abs(pre-atof(argv[3]))>1e-9)continue;
+            // Factory timing test, same fixed operating setup. Vary tone history only.
+            Solver s(rate);if(!s.initializeControls(c.i,c.o,1,c.rel,20,true,false))throw runtime_error("DC init");
+            int f0=s.fails();int npre=lround(pre*rate);IQ preIQ;int w=441;
+            for(int k=0;k<npre;k++){double p=2*pi*c.f*k/rate;double v=s.process(c.gen*sin(p));if(k>=npre-w)preIQ.add(v,p);}
+            double cv0=s.cv(),gate0=s.nodeVoltage(37);double hiCV=cv0;
+            int post=lround((rel>.5?15.:2.)*rate);vector<double> env,cv,gate,cell;IQ y,ci,co,xi;double cvsum=0,gsum=0;double terminalPost=0;
+            for(int k=0;k<post;k++){double p=2*pi*c.f*(k+npre)/rate;double v=s.process(.1*c.gen*sin(p));y.add(v,p);xi.add(s.nodeVoltage(2),p);ci.add(s.nodeVoltage(24),p);co.add(s.nodeVoltage(33),p);cvsum+=s.cv()/w;gsum+=s.nodeVoltage(37)/w;if((k+1)%w==0){env.push_back(y.amp());cv.push_back(cvsum);gate.push_back(gsum);cell.push_back(db(co.amp())-db(ci.amp()));terminalPost=db(xi.amp());y=ci=co=xi=IQ{};cvsum=gsum=0;}}
+            auto avg=[](const vector<double>& x){double t=0;for(size_t k=x.size()-40;k<x.size();k++)t+=x[k]/40;return t;};
+            double f=avg(env),fcv=avg(cv),fg=avg(gate),fcell=avg(cell),initial=env.front();
+            auto first=[](const vector<double>& x,double th,bool up){for(size_t i=0;i<x.size();i++){if(up?x[i]>=th:x[i]<=th){if(i==0)return 2.5;double d=x[i]-x[i-1];return (i-.5+(th-x[i-1])/d)*5.;}}return double(NAN);};
+            double t=first(env,.63*f,true),tDelta=first(env,initial+.63*(f-initial),true),tDb=first(env,pk(db(initial)+.63*(db(f)-db(initial))),true);
+            double tc=first(cv,cv0+.63*(fcv-cv0),false),tg=first(gate,gate0+.63*(fg-gate0),false);
+            cout<<"HISTORY pre="<<pre<<" rel="<<rel<<" pre_out="<<db(preIQ.amp())<<" initial="<<db(initial)<<" final="<<db(f)<<" step_recovery_dB="<<db(f)-db(initial)<<" audio63final_ms="<<t<<" audio63delta_ms="<<tDelta<<" db63_ms="<<tDb<<" cv63_ms="<<tc<<" gate63_ms="<<tg<<" post_terminal="<<terminalPost<<" CV0="<<cv0<<" CVfinal="<<fcv<<" failed="<<s.fails()-f0<<" startup="<<f0<<endl;
+            ofstream csv(string("history-")+to_string(pre)+".csv");csv<<"ms,output_peak,cv,gate,cell_dB\n";
+            for(size_t i=0;i<env.size();i++)csv<<(i+.5)*5<<","<<env[i]<<","<<cv[i]<<","<<gate[i]<<","<<cell[i]<<"\n";
+           }
+          }
+          EOF_audit_cpp
+          python3 prepare.py ../1176-blue-stripe/realtime "${{ matrix.revision }}" .
+          g++ -O3 -std=c++17 -fno-math-errno audit.cpp -o audit
+          case "${{ matrix.test }}" in
+            calibration) ./audit 2>&1 | tee results.txt ;;
+            release-fast) ./audit 1 0 6 2>&1 | tee results.txt ;;
+            release-slow) ./audit 1 1 6 2>&1 | tee results.txt ;;
+            attack-fast) ./audit 1 1 attack 2>&1 | tee results.txt ;;
+            attack-slow) ./audit 1 0 attack 2>&1 | tee results.txt ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: true-rms-${{ matrix.revision }}-${{ matrix.test }}
+          path: |
+            report/results.txt
+            report/*.csv
