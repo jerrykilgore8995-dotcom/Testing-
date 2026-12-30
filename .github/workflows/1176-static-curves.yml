@@ -1,0 +1,35 @@
+name: 1176 static curves only
+on:
+  push:
+    paths:
+      - '.github/workflows/1176-static-curves.yml'
+jobs:
+  curves:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        ratio: [0, 4, 8, 12, 20, 99]
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++17 -O3 -fno-math-errno 1176-blue-stripe/realtime/hardware_validation.cpp -o measure
+      - run: |
+          mkdir -p report
+          python3 - <<'PY'
+          import csv,subprocess
+          r=${{ matrix.ratio }}
+          def run(l,g):
+              return list(map(float,subprocess.check_output(['./measure','0.0333730086517334',str(l),'1000','10',str(r or 4),str(g),'2'],text=True).strip().split(',')))
+          with open(f'report/curve-{r}.csv','w') as f:
+              w=csv.writer(f);w.writerow(['generator_dBu','input_dBu','output_dBu','failed_steps'])
+              for i in range(-80,41):
+                  l=i/2
+                  a=run(l,int(r!=0))
+                  w.writerow([l,a[0],a[1],a[4]]);f.flush()
+                  print(r,l,a[0],a[1],a[4],flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: static-curve-${{ matrix.ratio }}
+          path: report
