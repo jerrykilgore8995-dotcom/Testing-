@@ -1,0 +1,53 @@
+name: 1176 independent hardware benchmarks
+on:
+  push:
+    paths:
+      - '.github/workflows/1176-independent-ratios.yml'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ratio: [4,8,12,20]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd 1176-blue-stripe/realtime
+          g++ -std=c++17 -O3 -fno-math-errno hardware_validation.cpp -o measure
+      - run: |
+          mkdir -p report
+          python3 - <<'PY'
+          import subprocess,csv
+          r=${{ matrix.ratio }}
+          target={4:5.1,8:8.2,12:11.5,20:20.5}[r]
+          def run(l,g):
+              return list(map(float,subprocess.check_output(['1176-blue-stripe/realtime/measure','.0333730086517334',str(l),'1000','10',str(r),str(g),'2'],text=True).strip().split(',')))
+          rows=[]
+          for i in range(-40,41):
+              l=i/2
+              a=run(l,1);b=run(l,0)
+              row=[l,a[0],a[1],b[1]-a[1],a[4]+b[4]]
+              rows.append(row);print(row,flush=True)
+          with open('report/curve.csv','w') as f:
+              w=csv.writer(f);w.writerow(['generator_dBu','actual_input_dBu','output_dBu','GR_dB','failures']);w.writerows(rows)
+          with open('report/summary.txt','w') as f:
+              def emit(*a):print(*a);print(*a,file=f)
+              emit('Mason physical DIY 1176 measured ratio at 0 dBu:',target)
+              for span in [1,2,4]:
+                  a,b=rows[40-span],rows[40+span]
+                  ratio=(b[1]-a[1])/(b[2]-a[2])
+                  emit('centered slope span dB',span,'model ratio',ratio,'relative error',abs(ratio/target-1))
+              emit('Rochester hardware knee limits dBm (12:1 sorted):',{4:(-17.5,-15),8:(-12.8,-10.8),12:(-11,-9.6),20:(-8.4,-7.6)}[r])
+              for gr in [.1,.25,.5,1,2,4,6,10,15,20]:
+                  for a,b in zip(rows,rows[1:]):
+                      if a[3]<gr<=b[3]:
+                          emit('model GR crossing',gr,a[0]+(b[0]-a[0])*(gr-a[3])/(b[3]-a[3]));break
+              emit('Rochester onset criteria and hardware knob settings not established; do not score absolute knee accuracy.')
+              emit('Mason source https://www.masonaudio.org/diy/comp1176')
+              emit('Rochester source https://hajim.rochester.edu/ece/sites/zduan/teaching/ece472/projects/2016/White_Dick_paper.pdf')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: independent-${{ matrix.ratio }}
+          path: report
