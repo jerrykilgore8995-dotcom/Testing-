@@ -1,0 +1,56 @@
+name: 1176 full timing grid
+on:
+  push:
+    paths:
+      - '.github/workflows/1176-timing-grid.yml'
+jobs:
+  timing:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ratio: [4,8,12,20,99]
+        input: [0,0.1,0.2,0.3,0.4,0.5,0.55,0.6,0.7,0.8,0.9,1]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd 1176-blue-stripe/realtime
+          cat > timing.cpp <<'CPP'
+          #include "native_mna.hpp"
+          #include "oversampling.hpp"
+          #include <iostream>
+          #include <vector>
+          #include <cmath>
+          #include <algorithm>
+          int main(int argc,char**argv){
+            double in=atof(argv[1]),a=atof(argv[2]),r=atof(argv[3]),low=atof(argv[5]),high=low+20;
+            int ratio=atoi(argv[4]); constexpr double sr=44100,pi=3.141592653589793;
+            native1176::Solver s(sr*2);native1176::Oversampler<native1176::Solver> dsp(s,2);
+            if(!s.initializeControls(in,.03,a,r,ratio,true,ratio==99))return 2;
+            std::vector<double> cv;double sum=0;int n=0;
+            for(int j=0;j<int(sr*12);j++){
+              double t=j/sr,level=t<2?low:t<4?high:low;
+              dsp.process(2*.775*sqrt(2.)*pow(10.,level/20)*sin(2*pi*1000*t));
+              cv.push_back(s.nodeVoltage(32));
+            }
+            auto mean=[&](double start,double end){double z=0;int b=start*sr,e=end*sr;for(int j=b;j<e;j++)z+=cv[j];return z/(e-b);};
+            double base=mean(1.8,2),peak=mean(3.8,4),end=mean(11.8,12),delta=peak-base;
+            auto cross=[&](double start,double stop,double from,double to,double frac){if(std::abs(to-from)<1e-5)return -1.;double target=from+(to-from)*frac;for(int j=int(start*sr);j<int(stop*sr);j++)if((cv[j]-target)*(to-from)>=0)return (j-start*sr)*1000/sr;return -1.;};
+            std::cout<<in<<","<<ratio<<","<<a<<","<<r<<","<<low<<","<<base<<","<<peak<<","<<end<<","<<cross(2,4,base,peak,.632)<<","<<cross(2,4,base,peak,.9)<<","<<cross(4,12,peak,base,.632)<<","<<cross(4,12,peak,base,.9)<<","<<s.fails()<<"\n";
+          }
+          CPP
+          g++ -std=c++17 -O3 -fno-math-errno timing.cpp -o timing
+      - run: |
+          mkdir -p report
+          echo 'input,ratio,attack,release,low_dBu,cv_base,cv_peak,cv_end,attack63_ms,attack90_ms,release63_ms,release90_ms,failures' > report/timing.csv
+          for a in 0 .1 .2 .3 .4 .5 .6 .7 .8 .9 1; do
+            for r in 0 .1 .2 .3 .4 .5 .6 .7 .8 .9 1; do
+              for low in -30 -18 -8; do
+                1176-blue-stripe/realtime/timing ${{ matrix.input }} $a $r ${{ matrix.ratio }} $low | tee -a report/timing.csv
+              done
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: timing-${{ matrix.ratio }}-${{ matrix.input }}
+          path: report
