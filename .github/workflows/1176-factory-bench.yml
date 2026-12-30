@@ -1,0 +1,51 @@
+name: 1176 factory ratio and oscilloscope procedure
+on:
+  push:
+    branches: [1176-factory-bench-20261230]
+    paths:
+      - '.github/workflows/1176-factory-bench.yml'
+      - '1176-blue-stripe/realtime/factory_bench.cpp'
+  workflow_dispatch:
+jobs:
+  ratio:
+    name: Ratio ${{ matrix.ratio }}:1, ${{ matrix.hz }} Hz
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        ratio: [4,8,12,20]
+        hz: [2000,20000,20]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p report
+          g++ -std=c++17 -O3 -fno-math-errno 1176-blue-stripe/realtime/factory_bench.cpp -o bench
+          set -o pipefail
+          ./bench ratio ${{ matrix.ratio }} ${{ matrix.hz }} 2>&1 | tee report/results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ratio-${{ matrix.ratio }}-${{ matrix.hz }}
+          path: report
+  timing:
+    name: ${{ matrix.mode }} pot ${{ matrix.knob }} (20:1)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [attack,release]
+        knob: [0,1,0.25,0.5,0.75]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p report
+          g++ -std=c++17 -O3 -fno-math-errno 1176-blue-stripe/realtime/factory_bench.cpp -o bench
+          set -o pipefail
+          ./bench ${{ matrix.mode }} 20 ${{ matrix.knob }} 2>&1 | tee report/results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timing-${{ matrix.mode }}-${{ matrix.knob }}
+          path: report
