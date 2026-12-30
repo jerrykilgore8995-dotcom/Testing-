@@ -1,0 +1,59 @@
+name: 1176 hardware validation
+on:
+  push:
+    branches: [1176-hardware-validation]
+  workflow_dispatch:
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++17 -O3 -fno-math-errno 1176-blue-stripe/realtime/hardware_validation.cpp -o measure
+      - name: Measure calibrated static curves and spectra
+        run: |
+          mkdir -p report
+          python3 - <<'PY'
+          import subprocess,csv,math
+          def run(o,l,f=1000,t=1,r=4,g=0,os=2):
+              return list(map(float,subprocess.check_output(['./measure',*map(str,[o,l,f,t,r,g,os])],text=True).strip().split(',')))
+          lo,hi=.00001,1.
+          for _ in range(16):
+              mid=(lo+hi)/2
+              if run(mid,0)[1]>0: hi=mid
+              else: lo=mid
+          o=(lo+hi)/2
+          print('calibrated output',o,run(o,0),flush=True)
+          ref=[[-.44,-.37,-9.99,-9.22,-9.02,-7.9],[-2.11,-2.03,-10.27,-9.39,-9.14,-7.98],[-4.01,-3.89,-10.58,-9.58,-9.28,-8.06],[-6.05,-5.92,-10.95,-9.82,-9.44,-8.14],[-7.94,-7.8,-11.34,-10.09,-9.62,-8.28],[-9.99,-9.84,-11.87,-10.52,-10.06,-9.86],[-12,-11.86,-12.62,-11.86,-11.86,-11.86],[-14.96,-14.84,-14.86,-14.84,-14.84,-14.84]]
+          with open('report/axt_comparison.csv','w') as fp:
+              w=csv.writer(fp);w.writerow(['generator_dBu','ratio','hardware_output_dBu','model_input_dBu','model_output_dBu','error_dB','failed_steps'])
+              for row in ref:
+                  for i,r in enumerate([0,4,8,12,20]):
+                      a=run(o,row[0],t=10,r=r or 4,g=int(r!=0))
+                      result=[row[0],r,row[i+1],a[0],a[1],a[1]-row[i+1],a[4]]
+                      w.writerow(result);fp.flush();print(result,flush=True)
+          with open('report/spectra.csv','w') as fp:
+              w=csv.writer(fp);w.writerow(['generator_dBu','Hz','ratio','GR_enabled','OS','input_dBu','output_dBu','THD_pct','phase_deg','failed_steps']+['K%d_dBc'%k for k in range(2,21)])
+              for f in [20,100,400,1000,5000,10000,20000]:
+                  for l in [-18,-12,-8,-4,0,4,8,12,18]:
+                      for r,g in [(4,0),(4,1),(8,1),(12,1),(20,1),(99,1)]:
+                          a=run(o,l,f,1,r,g,2);w.writerow([l,f,r,g,2]+a);fp.flush()
+          PY
+      - name: Reference provenance
+        if: always()
+        run: |
+          mkdir -p report
+          cat > report/references.txt <<'EOF'
+          AXT physical DIY 1176LN: https://axtsystems.com/axtsystems/proj_1176_ratios.php
+          Static digitized points from supplied Stage10 archive; input midpoint, output unity at 0 dBu GR off. Generator vs terminal calibration and revision differences must be checked.
+          Original Urei Rev D timing: https://zacharycoxaudio.wordpress.com/2016/02/04/compression-study-4-urei-1176ln-revd-gr-curves/
+          Urei Rev D vs WA76: https://zacharycoxaudio.wordpress.com/2016/03/22/compression-study-7-modern-1176-recreations/
+          Stam Rev A, Bluey, UA AE frequency plots: https://gearspace.com/threads/audioscape-76a-vs-black-lion-bluey.1310482/
+          These latter references are not digitized or scored by this run. No overall accuracy claim.
+          Harmonics above Nyquist are not measured; placeholder floor values must be excluded.
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-hardware-validation
+          path: report
