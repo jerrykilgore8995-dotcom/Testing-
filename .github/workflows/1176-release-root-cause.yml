@@ -1,0 +1,82 @@
+name: 1176 settled low-frequency and release circuit diagnosis
+on:
+  push:
+    branches: [1176-factory-bench-20261230]
+    paths: ['.github/workflows/1176-release-root-cause.yml']
+  workflow_dispatch:
+jobs:
+  low-frequency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        ratio: [4,8,12,20]
+        release: [1,0]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p report
+          g++ -O3 -std=c++17 -fno-math-errno 1176-blue-stripe/realtime/lowfreq.cpp -o lowfreq
+          set -o pipefail
+          ./lowfreq ${{ matrix.ratio }} ${{ matrix.release }} 2>&1 | tee report/results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lowfreq-${{ matrix.ratio }}-release-${{ matrix.release }}
+          path: report
+  circuit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [stock, C1-isolated-diagnostic, cap-low-tolerance, shunt-3m3-180k, shunt-2m7-120k]
+        release: [0,1]
+        stimulus: [0]
+        include:
+          - variant: stock
+            release: 1
+            stimulus: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Temporary component substitution (not production)
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          p=Path('1176-blue-stripe/realtime/netlist_generated.hpp')
+          s=p.read_text()
+          def rep(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          v=os.environ['VARIANT']
+          r57=270000; shunt=0
+          if v=='C1-isolated-diagnostic':
+              rep('{Kind::CQ,{34,35},{1.4801060606099999e-07,','{Kind::CQ,{34,35},{1e-12,')
+              rep('{Kind::C,{36,35},{1.9893939393899999e-09}},','{Kind::C,{36,35},{1e-12}},')
+          if v=='cap-low-tolerance':
+              rep('{Kind::CQ,{34,35},{1.4801060606099999e-07,','{Kind::CQ,{34,35},{1.2e-7,')
+              rep('{Kind::CQ,{38,0},{2.17082222222e-07,','{Kind::CQ,{38,0},{1.76e-7,')
+          if v.startswith('shunt-'):
+              shunt,parallel=(3300000,180000) if v=='shunt-3m3-180k' else (2700000,120000)
+              rep('{Kind::R,{143,109},{270000,0}},',f'{{Kind::R,{{143,109}},{{270000,0}}}},\n{{Kind::R,{{143,109}},{{{parallel},0}}}},\n{{Kind::R,{{32,109}},{{{shunt},0}}}},')
+              r57=1/(1/270000+1/parallel)
+          p.write_text(s)
+          Path('variant_args.txt').write_text(f'{r57} {shunt}')
+          PY
+      - name: Measure release and branch currents
+        run: |
+          mkdir -p report
+          g++ -O3 -std=c++17 -fno-math-errno 1176-blue-stripe/realtime/release_diag.cpp -o release_diag
+          read -r r57 shunt < variant_args.txt || true
+          set -o pipefail
+          ./release_diag ${{ matrix.release }} 5000000 "$r57" "$shunt" ${{ matrix.stimulus }} 2>&1 | tee report/results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diag-${{ matrix.variant }}-${{ matrix.release }}-${{ matrix.stimulus }}
+          path: report
