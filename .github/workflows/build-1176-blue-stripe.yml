@@ -1,0 +1,27 @@
+name: Blue Stripe VST3 (experimental)
+on:
+  push:
+    branches: [1176-blue-stripe-stage10]
+    paths: ['1176-blue-stripe/**', '.github/workflows/build-1176-blue-stripe.yml']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S 1176-blue-stripe -B build-1176 -A x64 -DBUILD_EXPERIMENTAL_VST3=ON
+      - name: Build
+        run: cmake --build build-1176 --config Release --parallel 4
+      - name: Native smoke tests
+        shell: pwsh
+        run: |
+          & ./build-1176/Release/RevABenchmark.exe 2 -18 1000 32
+          & ./build-1176/Release/RevABenchmark.exe 2 8 1000 32
+          & ./build-1176/Release/RevABenchmark.exe 2 -8 10000 32
+          & ./build-1176/Release/RevABenchmark.exe 4 -18 1000 32
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 1176-Blue-Stripe-experimental-Windows-x64
+          path: build-1176/BlueStripeCircuitLab_artefacts/Release/VST3
+          if-no-files-found: error
