@@ -1,0 +1,62 @@
+name: 1176 component diagnostic
+on:
+  push:
+    paths:
+      - '.github/workflows/1176-component-diagnostic.yml'
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        ratio: [4,8,12,20]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd 1176-blue-stripe/realtime
+          cat > diagnostic.cpp <<'CPP'
+          #include "native_mna.hpp"
+          #include "oversampling.hpp"
+          #include <iostream>
+          #include <complex>
+          #include <array>
+          #include <cstdlib>
+          int main(int argc,char**argv){
+            using namespace native1176;
+            int r=atoi(argv[1]); double l=atof(argv[2]);
+            Solver s(88200); Oversampler<Solver> dsp(s,2);
+            if(!s.initializeControls(.5,.0333730086517334,1,0,r,true,false))return 2;
+            constexpr int w=8820;
+            std::array<double,Nnode> sum{},sq{},lo{},hi{};
+            std::array<std::complex<double>,Nnode> h{};
+            lo.fill(1e9);hi.fill(-1e9);
+            double gs=0,gd=0,ds=0,ig=0,conduct=0;
+            int j=0;while(j<ND && !(devices[j].kind==Kind::J && devices[j].n[0]==40))++j;
+            if(j==ND)return 3;
+            auto d=devices[j];
+            for(int i=0;i<441000;i++){
+              double p=6.283185307179586*1000*i/44100.;
+              dsp.process(2*.775*sqrt(2.)*pow(10.,l/20)*sin(p));
+              if(i<441000-w)continue;
+              auto ph=std::polar(1.,-p);
+              for(int k=0;k<Nnode;k++){double v=s.nodeVoltage(k);sum[k]+=v;sq[k]+=v*v;lo[k]=std::min(lo[k],v);hi[k]=std::max(hi[k],v);h[k]+=v*ph;}
+              double a=s.nodeVoltage(d.n[0]),b=s.nodeVoltage(d.n[1]),c=s.nodeVoltage(d.n[2]);
+              auto z=reva::channel(a,b,c,{d.p[0],d.p[1],d.p[2]});
+              gs+=b-c;gd+=b-a;ds+=a-c;ig+=std::abs(z.d_gate);conduct+=z.d_drain;
+            }
+            for(int k=0;k<Nnode;k++)std::cout<<r<<","<<l<<","<<names[k]<<","<<sum[k]/w<<","<<sqrt(std::max(0.,sq[k]/w-pow(sum[k]/w,2)))<<","<<2*abs(h[k])/w<<","<<lo[k]<<","<<hi[k]<<","<<s.fails()<<"\n";
+            std::cerr<<"FET "<<r<<" "<<l<<" Vgs "<<gs/w<<" Vgd "<<gd/w<<" Vds "<<ds/w<<" abs_dId_dVg "<<ig/w<<" dId_dVd "<<conduct/w<<"\n";
+          }
+          CPP
+          g++ -std=c++17 -O3 -fno-math-errno diagnostic.cpp -o diagnostic
+      - run: |
+          mkdir -p report
+          echo 'ratio,input_dBu,node,mean_V,ac_rms_V,fundamental_peak_V,min_V,max_V,failed_steps' > report/nodes.csv
+          for l in -16 -12 -8 -4 0 4 8 12 16 20; do
+            1176-blue-stripe/realtime/diagnostic ${{ matrix.ratio }} "$l" >> report/nodes.csv 2>>report/fet.txt
+          done
+          cat report/fet.txt
+          grep -E ',(CV|GRN|SCIN|RECT1|RECT2|THRESH|XDET.DET|XGR.GATE|PAOUT|BLUE),' report/nodes.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diagnostic-${{ matrix.ratio }}
+          path: report
