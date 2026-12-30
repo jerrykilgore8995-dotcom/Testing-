@@ -198,9 +198,9 @@ jobs:
            cerr<<"CALIBRATED input_terminal="<<on.in<<" out="<<on.out<<" input_knob="<<c.i<<" output_knob="<<c.o<<endl;
            Solver x(rate);if(!x.initializeControls(c.i,c.o,1,rel,20,true,false)){cerr<<"INIT FAILURE\n";return 2;}
            int f0=x.fails(),pre=6*rate,post=(rel>.5?14.:2.)*rate,w=441;
-           IQ hi;double cm=0,vg=0,vs=0,vd=0,bi=0;
-           for(int k=0;k<pre;k++){double p=2*pi*c.f*k/rate;double v=x.process(c.gen*sin(p));if(k>=pre-w){hi.add(v,p);cm+=x.cv()/w;vg+=x.nodeVoltage(161)/w;vs+=x.nodeVoltage(163)/w;vd+=x.nodeVoltage(162)/w;bi+=(x.cv()-x.nodeVoltage(161))/(3900000.*w);}}
-           cerr<<setprecision(10)<<"PRE rel="<<rel<<" meter="<<meterEnabled<<" Is="<<meterGateIs<<" out="<<db(hi.amp())<<" CV="<<cm<<" Q11G="<<vg<<" Q11S="<<vs<<" Q11D="<<vd<<" R65_current="<<bi<<"\n";
+           IQ highIQ;double cm=0,vg=0,vs=0,vd=0,bi=0;
+           for(int k=0;k<pre;k++){double p=2*pi*c.f*k/rate;double v=x.process(c.gen*sin(p));if(k>=pre-w){highIQ.add(v,p);cm+=x.cv()/w;vg+=x.nodeVoltage(161)/w;vs+=x.nodeVoltage(163)/w;vd+=x.nodeVoltage(162)/w;bi+=(x.cv()-x.nodeVoltage(161))/(3900000.*w);}}
+           cerr<<setprecision(10)<<"PRE rel="<<rel<<" meter="<<meterEnabled<<" Is="<<meterGateIs<<" out="<<db(highIQ.amp())<<" CV="<<cm<<" Q11G="<<vg<<" Q11S="<<vs<<" Q11D="<<vd<<" R65_current="<<bi<<"\n";
            vector<double>env;IQ y;double cv=0,mi=0;ofstream csv("trace.csv");csv<<"ms,output_peak_V,cv,meter_current_A\n";
            for(int k=0;k<post;k++){double p=2*pi*c.f*(pre+k)/rate;double v=x.process(c.gen*.1*sin(p));y.add(v,p);cv+=x.cv()/w;mi+=(x.cv()-x.nodeVoltage(161))/(3900000.*w);if((k+1)%w==0){env.push_back(y.amp());csv<<(k+1-w*.5)*1000/rate<<","<<env.back()<<","<<cv<<","<<mi<<"\n";y=IQ{};cv=mi=0;}}
            double tail=0;for(int k=env.size()-40;k<(int)env.size();k++)tail+=env[k]/40;double t=NAN;for(int k=1;k<(int)env.size();k++)if(env[k-1]<.63*tail&&env[k]>=.63*tail){t=(k-.5+(.63*tail-env[k-1])/(env[k]-env[k-1]))*5;break;}
@@ -216,6 +216,234 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: meter-${{ matrix.meter.label }}-release-${{ matrix.release }}
+          path: |
+            meter-audit/trace.csv
+            meter-audit/result.log
+  program_dependence:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [0, 1]
+        cfg:
+          - {label: 1dB, level: -10, seconds: 6, gr: 1}
+          - {label: max-nominal, level: -10, seconds: 6, gr: 0}
+          - {label: max-18dBu, level: 18, seconds: 6, gr: 0}
+          - {label: short-max, level: 18, seconds: 0.1, gr: 0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare matched AB and diagnostic meter branch
+        run: |
+          mkdir -p meter-audit
+          cd meter-audit
+          cat > prepare.py <<'PY'
+          from pathlib import Path
+          import sys
+          base=Path(sys.argv[1]);rev=sys.argv[2];out=Path(sys.argv[3]);out.mkdir(parents=True,exist_ok=True)
+          s=(base/'netlist_generated.hpp').read_text()
+          # Q-bias is the existing 2k trimmer, independently adjusted; no component changes.
+          s=s.replace('{Kind::R,{0,109},{371.41813635658275,0}}','{Kind::R,{0,109},{371.41813635658275,18}}').replace('{Kind::R,{109,144},{1628.5818636434174,0}}','{Kind::R,{109,144},{1628.5818636434174,19}}')
+          assert '{371.41813635658275,18}' in s
+          def r(n1,n2,old,new,short=False):
+           global s
+           for k in ['R','RV']:
+            before=f'{{Kind::{k},{{{n1},{n2}}},{{{old},'
+            after=f'{{Kind::{k},{{{n1},{n2}}},{{{new},'
+            assert before in s,before
+            s=s.replace(before,after)
+            if short and k=='RV':
+             import re
+             s=re.sub(r'\{Kind::RV,\{'+str(n1)+','+str(n2)+r'\},\{[^}]+\}\},\n','',s)
+          if rev=='A':
+           # Original serial 101–125: original audio ladder, original DC threshold ladder,
+           # original preamp already in source, original R54/no C27 already in source.
+           r(103,104,68000,130000)
+           r(42,104,47000,.01,True)
+           r(101,0,47000,68000)
+           r(109,105,120,.01,True)
+           r(107,108,1500,2700)
+           r(108,8,2200,1200)
+          elif rev=='AB':
+           # Serial 125–216: same C1,C22 and timing pots as A. Updated preamp and detector.
+           # Existing source already uses this revision's ratios/threshold ladder.
+           r(7,53,8200,4700)
+           r(48,51,10000,9100)
+           r(51,0,1000,2200)
+           r(54,51,47000,100000)
+           r(139,142,620,1200)
+           s=s.replace('{Kind::R,{139,142},{25000,5}},','{Kind::R,{139,142},{25000,5}},\n{Kind::C,{139,142},{1.2e-8}},')
+          else:raise ValueError(rev)
+          (out/'netlist_generated.hpp').write_text(s)
+          s=(base/'native_mna.hpp').read_text().replace('namespace native1176 {','namespace native1176 {\ninline double biasTrim=371.41813635658275;').replace('std::array<double,18> ctrlG{}','std::array<double,20> ctrlG{}').replace('ctrlG[17]=gr?0:1000;age=0;','ctrlG[17]=gr?0:1000;ctrlG[18]=1/std::clamp(biasTrim,.01,1999.99);ctrlG[19]=1/(2000-std::clamp(biasTrim,.01,1999.99));age=0;')
+          (out/'native_mna.hpp').write_text(s)
+          (out/'q1_channel.hpp').write_text((base/'q1_channel.hpp').read_text())
+          PY
+          python3 prepare.py ../1176-blue-stripe/realtime AB .
+          printf '%s' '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' | base64 --decode | gzip -dc > native_mna.hpp
+          printf '%s' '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' | base64 --decode | gzip -dc > netlist_generated.hpp
+          cat > audit.cpp <<'CPP'
+          #include "native_mna.hpp"
+          #include <iostream>
+          #include <iomanip>
+          #include <fstream>
+          #include <vector>
+          #include <memory>
+          #include <cmath>
+          #include <cstdlib>
+          #include <algorithm>
+          using namespace std;
+          using native1176::Solver;
+          constexpr double rate=88200,pi=3.14159265358979323846;
+          double pk(double d){return sqrt(2.)*.775*pow(10.,d/20.);}
+          double db(double x){return 20*log10(max(1e-20,x/pk(0)));}
+          struct IQ{double a=0,b=0;int n=0;void add(double x,double p){a+=x*sin(p);b+=x*cos(p);++n;}double amp(){return n?2*hypot(a,b)/n:0;}};
+          struct C{double f=1000,dbu=0,gen=2*pk(0),i=.5,o=.5,rel=0;int ratio=20;};
+          struct M{double in,out,cell,cv,gate,thd;int fail;};
+          M measure(C c,bool comp,double sec=.25){
+           Solver s(rate);if(!s.initializeControls(c.i,c.o,1,c.rel,c.ratio,comp,false))throw runtime_error("DC init");
+           int n=lround(sec*rate),w=lround(.05*rate);
+           IQ in,y,cellin,cellout;IQ h[6];double cv=0,gate=0,mean=0,energy=0;
+           for(int k=0;k<n;k++){double ph=2*pi*c.f*k/rate;double v=s.process(c.gen*sin(ph));if(k>=n-w){in.add(s.nodeVoltage(2),ph);y.add(v,ph);mean+=v/w;energy+=v*v/w;cellin.add(s.nodeVoltage(24),ph);cellout.add(s.nodeVoltage(33),ph);cv+=s.cv()/w;gate+=s.nodeVoltage(37)/w;for(int j=2;j<=5;j++)h[j].add(v,j*ph);}}
+           double p=0;for(int j=2;j<=5;j++)p+=pow(h[j].amp(),2);
+           return {db(in.amp()),db(sqrt(2*max(1e-30,energy-mean*mean))),db(cellout.amp())-db(cellin.amp()),cv,gate,100*sqrt(p)/y.amp(),s.fails()};
+          }
+          M fit(C& c,bool comp,double sec=.25){auto m=measure(c,comp,sec);if(abs(m.in-c.dbu)>.015){c.gen*=pow(10.,(c.dbu-m.in)/20);m=measure(c,comp,sec);}return m;}
+          M fitout(C& c,bool comp,double goal,double sec=.25){
+           M m;
+           for(int j=0;j<5;j++){m=fit(c,comp,sec);if(abs(m.out-goal)<.025)break;c.o=clamp(c.o*pow(10.,(goal-m.out)/20),.001,.999);}
+           return m;
+          }
+          void attack(C c,double knob){
+           const double fs=705600.;
+           // At the burst carrier, establish the same actual jack amplitude and reference level.
+           double ref=0,terminal=0;int fails=0,startup=0;
+           for(int j=0;j<3;j++){
+            Solver m(fs);if(!m.initializeControls(c.i,c.o,1,0,20,true,false))throw runtime_error("DC init");
+            int f0=m.fails();startup+=f0;IQ in,out;int total=.35*fs,win=.03*fs;
+            for(int k=0;k<total;k++){double p=2*pi*20000*k/fs;double v=m.process(c.gen*sin(p));if(k>=total-win){in.add(m.nodeVoltage(2),p);out.add(v,p);}}
+            fails+=m.fails()-f0;ref=out.amp();terminal=db(in.amp());if(abs(terminal+10)<.015||j==2)break;c.gen*=pow(10.,(-10-terminal)/20);
+           }
+           int n=lround(.0025*fs);vector<double> env(n),cv(n),gv(n);int phases=12;
+           for(int j=0;j<phases;j++){
+            Solver m(fs);if(!m.initializeControls(c.i,c.o,knob,0,20,true,false))throw runtime_error("DC init");
+            int f0=m.fails();startup+=f0;double phase=2*pi*j/phases;
+            for(int k=0;k<n;k++){double y=m.process(c.gen*sin(2*pi*20000*k/fs+phase));env[k]+=2*y*y/phases;cv[k]+=m.cv()/phases;gv[k]+=m.nodeVoltage(37)/phases;}
+            fails+=m.fails()-f0;
+           }
+           for(double&x:env)x=sqrt(x);
+           int peakindex=0;for(int k=1;k<.0002*fs;k++)if(env[k]>env[peakindex])peakindex=k;
+           double t5=NAN,t10=NAN,tc=NAN;for(int k=peakindex+1;k<n;k++){double us=(k-peakindex)*1e6/fs;if(!isfinite(t10)&&abs(env[k]-ref)<=.1*ref)t10=us;if(!isfinite(t5)&&abs(env[k]-ref)<=.05*ref)t5=us;if(!isfinite(tc)&&env[k]<=ref)tc=us;}
+           int nbur=lround(.001*fs),mink=peakindex;for(int k=peakindex+1;k<nbur;k++)if(env[k]<env[mink])mink=k;
+           cout<<"ATTACK knob="<<knob<<" resolution_us="<<1e6/fs<<" terminal="<<terminal<<" ref_peak="<<ref<<" onset_peak="<<env[peakindex]<<" peak_to_min_1ms_us="<<(mink-peakindex)*1e6/fs<<" first_10pct_us="<<t10<<" first_5pct_us="<<t5<<" first_ref_cross_us="<<tc<<" failed="<<fails<<" startup="<<startup<<endl;
+           ofstream f("attack.csv");f<<"us,phase_envelope_peak,cv,gate\n";for(int k=0;k<n;k++)f<<k*1e6/fs<<","<<env[k]<<","<<cv[k]<<","<<gv[k]<<"\n";
+          }
+          int main(int argc,char**argv){
+           cout<<setprecision(9);
+           const double original=native1176::biasTrim;
+           C q;native1176::biasTrim=1500.;auto a=fitout(q,false,11);
+           // At the cutoff end the trimmer yields a more-negative gate. Check that cutoff is actually reached.
+           cout<<"CUTOFF bias="<<native1176::biasTrim<<" terminal="<<a.in<<" out="<<a.out<<" cell="<<a.cell<<" cv="<<a.cv<<" gate="<<a.gate<<" failures="<<a.fail<<endl;
+           native1176::biasTrim=original;auto b=fit(q,false);
+           cout<<"STOCK_BIAS bias="<<original<<" out="<<b.out<<" attenuation_from_cutoff="<<a.out-b.out<<" cell="<<b.cell<<" cv="<<b.cv<<" gate="<<b.gate<<" failures="<<b.fail<<endl;
+           double lo=100,hi=1500;M z;
+           for(int j=0;j<13;j++){native1176::biasTrim=(lo+hi)/2;z=fit(q,false);if(z.out>a.out-1)hi=native1176::biasTrim;else lo=native1176::biasTrim;}
+           native1176::biasTrim=(lo+hi)/2;z=fit(q,false);double calibrated=native1176::biasTrim;
+           cout<<"CAL_BIAS bias="<<calibrated<<" out="<<z.out<<" attenuation_from_cutoff="<<a.out-z.out<<" cell="<<z.cell<<" cv="<<z.cv<<" gate="<<z.gate<<" failures="<<z.fail<<endl;
+           // Factory meter tracking calibration at 1 kHz / 0 dBu: external meter +10 dBu OFF, 0 dBu ON.
+           C t; t.i=.5;t.o=.1;t.rel=0;M trackoff,trackon;
+           double lt=0,ht=1;for(int j=0;j<12;j++){
+             trackoff=fitout(t,false,10,.22);trackon=fit(t,true,.4);
+             double swing=trackoff.out-trackon.out;
+             if(abs(swing-10)<.035)break;
+             if(swing<10)lt=t.i;else ht=t.i;t.i=(lt+ht)/2;
+           }
+           cout<<"FACTORY_TRUE_RMS_METER_TRACKING i="<<t.i<<" o="<<t.o<<" terminal="<<trackon.in<<" off="<<trackoff.out<<" on="<<trackon.out<<" externalGR="<<trackoff.out-trackon.out<<" cellGR="<<trackoff.cell-trackon.cell<<" THDoff="<<trackoff.thd<<" THDon="<<trackon.thd<<" failed="<<trackoff.fail+trackon.fail<<endl;
+           if(argc<2)return 0;
+           if(atoi(argv[1])==0)native1176::biasTrim=original;
+           double rel=atof(argv[2]);
+           C c;c.f=2000;c.dbu=-10;c.gen=2*pk(-10);c.i=.93;c.o=.05;c.rel=0;
+           // Calibrate against actual output GR at safe levels: OFF +10, ON 0.
+           // Use same output setting, safe no-compression +10 dBu reference; independently refit input terminal.
+           double li=.5,hi2=.99999;
+           M off,on;
+           for(int j=0;j<10;j++){
+             off=fitout(c,false,10,.2);on=fit(c,true,.25);double g=off.out-on.out;
+             cerr<<"GR_CAL i="<<c.i<<" o="<<c.o<<" off="<<off.out<<" on="<<on.out<<" GR="<<g<<" cellGR="<<off.cell-on.cell<<endl;
+             if(abs(g-10)<.06)break;
+             if(g<10)li=c.i;else hi2=c.i;
+             c.i=(li+hi2)/2;
+           }
+           cout<<"TIMING_CAL bias="<<native1176::biasTrim<<" i="<<c.i<<" o="<<c.o<<" gen="<<c.gen<<" outputGR="<<off.out-on.out<<" cellGR="<<off.cell-on.cell<<" off="<<off.out<<" on="<<on.out<<" in="<<on.in<<" THDoff="<<off.thd<<" THDon="<<on.thd<<" failed="<<off.fail+on.fail<<endl;
+           // Procedure establishes fast release; retain calibrated input, change release only.
+           // Re-reference output to +10 while limiting, as specified on the timing sheet.
+           c.rel=(argc>3&&string(argv[3])=="attack")?0:rel;on=fitout(c,true,10,c.rel>.5?3.:.5);
+           cout<<"TEST_REFERENCE rel="<<rel<<" i="<<c.i<<" o="<<c.o<<" gen="<<c.gen<<" on="<<on.out<<" cv="<<on.cv<<" gate="<<on.gate<<" in="<<on.in<<endl;
+           if(argc>3&&string(argv[3])=="attack"){attack(c,rel);return 0;}
+           for(double pre:{.02,.1,1.,6.}){
+           if(argc>3&&abs(pre-atof(argv[3]))>1e-9)continue;
+            // Factory timing test, same fixed operating setup. Vary tone history only.
+            Solver s(rate);if(!s.initializeControls(c.i,c.o,1,c.rel,20,true,false))throw runtime_error("DC init");
+            int f0=s.fails();int npre=lround(pre*rate);IQ preIQ;int w=441;
+            for(int k=0;k<npre;k++){double p=2*pi*c.f*k/rate;double v=s.process(c.gen*sin(p));if(k>=npre-w)preIQ.add(v,p);}
+            double cv0=s.cv(),gate0=s.nodeVoltage(37);double hiCV=cv0;
+            int post=lround((rel>.5?15.:2.)*rate);vector<double> env,cv,gate,cell;IQ y,ci,co,xi;double cvsum=0,gsum=0;double terminalPost=0;
+            for(int k=0;k<post;k++){double p=2*pi*c.f*(k+npre)/rate;double v=s.process(.1*c.gen*sin(p));y.add(v,p);xi.add(s.nodeVoltage(2),p);ci.add(s.nodeVoltage(24),p);co.add(s.nodeVoltage(33),p);cvsum+=s.cv()/w;gsum+=s.nodeVoltage(37)/w;if((k+1)%w==0){env.push_back(y.amp());cv.push_back(cvsum);gate.push_back(gsum);cell.push_back(db(co.amp())-db(ci.amp()));terminalPost=db(xi.amp());y=ci=co=xi=IQ{};cvsum=gsum=0;}}
+            auto avg=[](const vector<double>& x){double t=0;for(size_t k=x.size()-40;k<x.size();k++)t+=x[k]/40;return t;};
+            double f=avg(env),fcv=avg(cv),fg=avg(gate),fcell=avg(cell),initial=env.front();
+            auto first=[](const vector<double>& x,double th,bool up){for(size_t i=0;i<x.size();i++){if(up?x[i]>=th:x[i]<=th){if(i==0)return 2.5;double d=x[i]-x[i-1];return (i-.5+(th-x[i-1])/d)*5.;}}return double(NAN);};
+            double t=first(env,.63*f,true),tDelta=first(env,initial+.63*(f-initial),true),tDb=first(env,pk(db(initial)+.63*(db(f)-db(initial))),true);
+            double tc=first(cv,cv0+.63*(fcv-cv0),false),tg=first(gate,gate0+.63*(fg-gate0),false);
+            cout<<"HISTORY pre="<<pre<<" rel="<<rel<<" pre_out="<<db(preIQ.amp())<<" initial="<<db(initial)<<" final="<<db(f)<<" step_recovery_dB="<<db(f)-db(initial)<<" audio63final_ms="<<t<<" audio63delta_ms="<<tDelta<<" db63_ms="<<tDb<<" cv63_ms="<<tc<<" gate63_ms="<<tg<<" post_terminal="<<terminalPost<<" CV0="<<cv0<<" CVfinal="<<fcv<<" failed="<<s.fails()-f0<<" startup="<<f0<<endl;
+            ofstream csv(string("history-")+to_string(pre)+".csv");csv<<"ms,output_peak,cv,gate,cell_dB\n";
+            for(size_t i=0;i<env.size();i++)csv<<(i+.5)*5<<","<<env[i]<<","<<cv[i]<<","<<gate[i]<<","<<cell[i]<<"\n";
+           }
+          }
+          CPP
+          cat > program.cpp <<'CPP'
+          #define main audit_main
+          #include "audit.cpp"
+          #undef main
+          using namespace native1176;
+          int main(int argc,char**argv){
+           double rel=atof(argv[1]),level=atof(argv[2]),duration=atof(argv[3]),target=atof(argv[4]);
+           meterEnabled=1;meterGateIs=1.81e-13;attackR=12000;biasTrim=374.206543;
+           C c;c.f=2000;c.dbu=level;c.gen=2*pk(level);c.i=target>0?.35:.99999;c.o=.025;c.rel=0;
+           // Calibrate actual cell attenuation; external output can saturate at maximum drive.
+           M off,on;
+           if(target>0){
+            double lo=0.,hi=1.;
+            for(int j=0;j<12;j++){
+             c.i=(lo+hi)*.5;off=fit(c,false,.16);on=fit(c,true,.6);
+             double g=off.cell-on.cell;cerr<<"CAL i="<<c.i<<" cellGR="<<g<<" outGR="<<off.out-on.out<<endl;
+             if(abs(g-target)<.025)break;
+             if(g<target)lo=c.i;else hi=c.i;
+            }
+           }else{off=fit(c,false,.25);on=fit(c,true,.7);}
+           double gr=off.cell-on.cell;double outputGR=off.out-on.out;cerr<<setprecision(9)<<"SETUP level="<<level<<" terminal="<<on.in<<" target="<<target<<" cellGR="<<gr<<" externalGR="<<outputGR<<" THD="<<on.thd<<" input="<<c.i<<"\n";
+           c.rel=rel; c.o=.025;on=fitout(c,true,0.,rel>.5?4.:.6);
+           Solver x(rate);if(!x.initializeControls(c.i,c.o,1,rel,20,true,false)){cerr<<"INIT FAILURE\n";return 2;}
+           int f0=x.fails(),pre=round(duration*rate),post=(rel>.5?14.:2.)*rate,w=441;
+           IQ hi,grin,grout;double vh=0,gh=0;
+           for(int k=0;k<pre;k++){double p=2*pi*c.f*k/rate;double v=x.process(c.gen*sin(p));if(k>=pre-w){hi.add(v,p);grin.add(x.nodeVoltage(24),p);grout.add(x.nodeVoltage(33),p);vh+=x.cv()/w;gh+=x.nodeVoltage(37)/w;}}
+           auto G=hi.amp(); vector<double>env,cv,gate,cell;
+           IQ y,ci,co;double cvsum=0,gsum=0;
+           ofstream csv("trace.csv");csv<<"ms,output_peak_V,cv,gate,cell_gain_dB\n";
+           for(int k=0;k<post;k++){double p=2*pi*c.f*(pre+k)/rate;double v=x.process(c.gen*.1*sin(p));y.add(v,p);ci.add(x.nodeVoltage(24),p);co.add(x.nodeVoltage(33),p);cvsum+=x.cv()/w;gsum+=x.nodeVoltage(37)/w;if((k+1)%w==0){env.push_back(y.amp());cv.push_back(cvsum);gate.push_back(gsum);cell.push_back(db(co.amp())-db(ci.amp()));csv<<(k+1-w*.5)*1000/rate<<","<<env.back()<<","<<cvsum<<","<<gsum<<","<<cell.back()<<"\n";y=ci=co=IQ{};cvsum=gsum=0;}}
+           auto avg=[](const vector<double>&v){double a=0;for(size_t k=v.size()-40;k<v.size();k++)a+=v[k]/40;return a;};
+           auto cross=[](const vector<double>&v,double th,bool up){if(up?v[0]>=th:v[0]<=th)return 0.;for(int k=1;k<(int)v.size();k++)if(up?v[k]>=th:v[k]<=th)return (k-.5+(th-v[k-1])/(v[k]-v[k-1]))*5;return double(NAN);};
+           double tail=avg(env),cvf=avg(cv),gf=avg(gate),cf=avg(cell),initial=env[0];
+           cout<<setprecision(9)<<"RESULT rel="<<rel<<" level="<<level<<" target="<<target<<" history_s="<<duration<<" setup_cell_GR="<<gr<<" initial_cell_GR="<<off.cell-(db(grout.amp())-db(grin.amp()))<<" output_pre="<<db(G)<<" actual_recovery_dB="<<db(tail)-db(initial)<<" audio63final_ms="<<cross(env,.63*tail,true)<<" audio63delta_ms="<<cross(env,initial+.63*(tail-initial),true)<<" dB63_ms="<<cross(env,pk(db(initial)+.63*(db(tail)-db(initial))),true)<<" cv63_ms="<<cross(cv,vh+.63*(cvf-vh),cvf>vh)<<" gate63_ms="<<cross(gate,gh+.63*(gf-gh),gf>gh)<<" cell63_ms="<<cross(cell,cell[0]+.63*(cf-cell[0]),cf>cell[0])<<" drift="<<db(env.back())-db(env[env.size()-40])<<" failed="<<x.fails()-f0<<" startup="<<f0<<endl;
+          }
+          CPP
+          g++ -O3 -std=c++17 program.cpp -o program
+      - name: Program dependence at 20:1
+        run: |
+          set -o pipefail
+          cd meter-audit
+          ./program ${{ matrix.release }} ${{ matrix.cfg.level }} ${{ matrix.cfg.seconds }} ${{ matrix.cfg.gr }} 2>&1 | tee result.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: history-${{ matrix.cfg.label }}-release-${{ matrix.release }}
           path: |
             meter-audit/trace.csv
             meter-audit/result.log
