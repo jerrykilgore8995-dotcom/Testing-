@@ -1,0 +1,57 @@
+name: 1176 uploaded UREI manual tests
+on:
+  push:
+    paths:
+      - '.github/workflows/1176-uploaded-manual.yml'
+jobs:
+  ratio:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ratio: [4,8,12,20]
+        frequency: [20,2000,20000]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd 1176-blue-stripe/realtime
+          sed 's/initializeControls(.5,out,1,0/initializeControls(atof(argv[8]),out,1,atof(argv[9])/' hardware_validation.cpp > manual.cpp
+          g++ -std=c++17 -O3 -fno-math-errno manual.cpp -o manual
+      - run: |
+          mkdir -p report
+          python3 - <<'PY'
+          import subprocess,csv
+          r=${{ matrix.ratio }}
+          f=${{ matrix.frequency }}
+          def run(i,o,l,g,ratio=r,t=10):
+              return list(map(float,subprocess.check_output(['1176-blue-stripe/realtime/manual',*map(str,[o,l,f,t,ratio,g,2,i,0 if f==20 else 1])],text=True).strip().split(',')))
+          def fit(fn,target):
+              lo,hi=0.,1.
+              for _ in range(15):
+                  m=(lo+hi)/2
+                  if fn(m)<target:lo=m
+                  else:hi=m
+              return (lo+hi)/2
+          gr=3 if r==4 else 1
+          i=fit(lambda i:run(i,.1,-10,0)[1]-run(i,.1,-10,1)[1],gr)
+          o=fit(lambda o:run(i,o,-10,1)[1],10)
+          a=run(i,o,-10,1);b=run(i,o,10,1);off=run(i,o,-10,0)
+          expected=20/r
+          actual=b[1]-a[1]
+          print('ratio',r,'frequency',f,'input knob',i,'output knob',o,'starting GR',off[1]-a[1],'reference output',a[1],'output rise',actual,'expected',expected,'pass',abs(actual-expected)<=.2*expected,flush=True)
+          with open('report/curve.csv','w') as file:
+              w=csv.writer(file);w.writerow(['ratio','Hz','input_knob','output_knob','generator_dBu','input_dBu','output_dBu','GR_dB','failed_steps'])
+              for l in range(-16,11,2):
+                  a=run(i,o,l,1);b=run(i,o,l,0)
+                  row=[r,f,i,o,l,a[0],a[1],b[1]-a[1],a[4]+b[4]]
+                  w.writerow(row);print(row,flush=True)
+          th={4:-30,8:-26,12:-25,20:-24}[r]
+          for l in range(th-4,th+5):
+              a=run(1,.1,l,1);b=run(1,.1,l,0)
+              print('full input threshold',r,f,l,b[1]-a[1],flush=True)
+          print('Source uploaded 1176manual(1).pdf pp35,37; later LN factory protocol, not Rev A. GR inferred from audio, not meter. Output termination must be verified separately. 20 Hz slow release mapping assumed.')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manual-${{ matrix.ratio }}-${{ matrix.frequency }}
+          path: report
