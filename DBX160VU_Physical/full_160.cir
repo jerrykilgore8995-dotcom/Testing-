@@ -1,0 +1,68 @@
+dbx 160VU connected original circuit - engineering candidate
+.include models.lib
+.include dbx200.cir
+.include dbx208_comp_candidate.cir
+.include tl082.lib
+.include passives.lib
+.include period_board_models.lib
+.param VCASYM=.5086 RMSYM=.5 R1SEL=28301.5 R2SEL=2200 R13SEL=2200 TRIM=8133.748466
+.param CAP_ESR_FILM=.05 CAP_ESR_TANT=1 CAP_ESR_ELEC=1
+* ESR is a placeholder pending period-part impedance measurements. Explicit rail sources are test fixtures.
+.param THPOS=.5 RATIOPOS=.75 RATIOCAL=.7 MAKEUPPOS=.5 LEVELCAL=.5 R64SEL=1e12 R66SEL=1e12
+.param MMODE=0 MOFF=.5 MCAL=.5 MRESP=.5 MZERO=.5 R102SEL=1e12 COILR=1000 LOAD=600 Q7BV=6.8
+.include board_rails_fixture.inc
+R29 VP VPV 470
+XQ7 VPV 0 AVALANCHE BVSEL={Q7BV}
+XC13 VPV 0 CAP_PHYS C=22u ESR={CAP_ESR_TANT}
+* balanced input (polarity from P3-4/P3-5), 100 ohm source per leg
+VINP INP0 0 DC 0 AC -.5 SIN(0 -.614 1000)
+VINM INM0 0 DC 0 AC .5 SIN(0 .614 1000)
+RSP INP0 P34 100
+RSM INM0 P35 100
+R82 P34 F34 2.2k
+R20 P35 F35 2.2k
+C19 P34 0 1n
+C20 F34 0 1n
+C9 P35 0 1n
+C10 F35 0 1n
+R21 F34 A3N 20k
+R22 F35 A3P 20k
+R23 A3P 0 10k
+R24 A3 A3N 10k
+XOA3 A3P A3N VP VN A3 TL082
+XC11 A3 RMSAC CAP_PHYS C=.33u ESR={CAP_ESR_FILM}
+XC12 A3 VCAAC CAP_PHYS C=.33u ESR={CAP_ESR_FILM}
+R26 VCAAC VCIN 100k
+R27A VP VCAS {50000*(1-VCASYM)}
+R27B VCAS VN {50000*VCASYM}
+R28 VCAS VCAPO 300k
+R25 VCAPO 0 22
+R30 CTRL 0 200
+* Ratio circuit output drives R48; connected in control_160.inc.
+R48 DRIVE CTRL 200
+R80A VN MAKEUP {max(1,20000*MAKEUPPOS)}
+R80B MAKEUP VP {max(1,20000*(1-MAKEUPPOS))}
+R31 MAKEUP CTRL 24.9k
+X200 VCIN VCOUT CTRL VCAPO 0 CTRL VPV VN 0 DBX200 RS1={R1SEL} RS2={R2SEL} RS13={R13SEL}
+R32 VCOUT IV 100k
+C14 VCOUT IV 22p
+XOA4 0 VCOUT VP VN IV TL082
+XC21 IV DRIVER_IN CAP_PHYS C=4.7u ESR={CAP_ESR_TANT}
+
+* RMS detector original module marking on this service schematic: 208, not 209.
+R34A VP RMSS {50000*(1-RMSYM)}
+R34B RMSS VN {50000*RMSYM}
+R37 RMSS RMSSYM 1.5meg
+R38 RMSAC RMSIN 23.2k
+R35 VP RMSOUT 909k
+R36 VP RMSTRIM {TRIM}
+D19 RMSOUT 0 D4148
+XC15 0 RMSC CAP_PHYS C=22u ESR={CAP_ESR_TANT}
+* C16 factory selected; no default addition until calibration.
+X208 RMSIN RMSOUT RMSC RMSTRIM RMSSYM VP VN 0 DBX208
+.include control_160.inc
+.include meter_160.inc
+.include output_160.inc
+.options method=gear reltol=1e-5 abstol=1e-13
+.temp 27
+.end
