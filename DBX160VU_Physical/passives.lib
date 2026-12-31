@@ -1,0 +1,10 @@
+* SSL-derived charge, leakage and ESR policy. No default invented nonlinear coefficients.
+* Native SPICE R produces Johnson noise. R leakage is a conductance.
+* Optional dielectric absorption branches disabled by default until characterized.
+.subckt CAP_PHYS A B params: C=1u ESR=0.01 RLEAK=1e12 CDA=1e-18 RDA=1e12
+RESR A X {ESR}
+CMAIN X B {C}
+RLEAK X B {RLEAK}
+RDA X Z {RDA}
+CDA Z B {CDA}
+.ends CAP_PHYS
