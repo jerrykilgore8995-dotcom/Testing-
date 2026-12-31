@@ -4,7 +4,7 @@ from scipy.optimize import minimize_scalar, brentq
 exec(Path('E26E27/tests/audit_matched_202c.py').read_text().split('with concurrent.futures.ThreadPoolExecutor(max_workers=2)')[0])
 out=root/'audit200';out.mkdir(exist_ok=True)
 lab=root/'DBX160VU_Lab'
-mods='\n'.join([model(bjt,'BC550C','D200N'),model(bjt,'BC560C','D200P'),model(bjt,'BC550B','D208Q'),'.MODEL J200 NJF(VTO=-691m BETA=787u LAMBDA=4.46m CGD=2.50p CGS=2.50p PB=11.3 IS=30.7f)','.MODEL D200D D(Is=0.1p Rs=16 CJO=2p Tt=12n Bv=100 Ibv=0.1p)'])
+mods='\n'.join([model(bjt,'BC109C','D200N'),model(bjt,'BC179B','D200P'),model(bjt,'BC550B','D208Q'),'.MODEL J200 NJF(VTO=-.5102 BETA=840u LAMBDA=1.167m RD=1 RS=1 CGS=2.083p CGD=2p PB=.5 IS=114.5f)','.MODEL D200D D(Is=0.1p Rs=16 CJO=2p Tt=12n Bv=100 Ibv=0.1p)'])
 (out/'corrected_models.cir').write_text(mods)
 cnt=0
 def go(base,cmd,vec=None):
@@ -43,7 +43,7 @@ X1 IN OUT CTRL PO 0 CTRL VP VN 0 DBX200 RS1={r1} RS2={r2} RS13={r13}
 '''
 def op(p=.5,r1=16429.56):
  return go(d200(p=p,r1=r1),'op','v(in) v(o) v(ctrl) i(vp) i(vn)')[0,1:]
-r1=brentq(lambda r:op(r1=r)[0],5000,200000)
+r1=brentq(lambda r:op(r1=r)[0],1000,500000)
 pr('APP_R1',r1)
 def harm(targ,p,a,f=1000,r2=2200,r13=2200):
  cv=targ*.00596136
@@ -103,4 +103,10 @@ for db in [1,10,20,30]:
   sel=(t>.42)&(t<.48);rr=np.polyfit(t[sel],y[sel],1)[0]/.006
   pr('RMS_STEP',dict(db=db,start=float(b),end=float(e),attack_ms=float((t[ix[0]]-.2)*1000) if len(ix) else None,release_dB_s=float(rr)))
  except Exception as e:pr('RMS_ERR',str(e))
+# Candidate R13 factory-selected compensation values, no per-level fitting.
+for r13 in [22,47,100,220,470,1000,2200,4700,10000]:
+ try:
+  fit=minimize_scalar(lambda z:harm(0,z,aa,100,r13=r13)['K2_pct'],bounds=(.001,.999),method='bounded',options={'xatol':1e-5})
+  pr('R13_SELECT',dict(R13=r13,**harm(0,fit.x,aa,1000,r13=r13)))
+ except Exception as e:pr('R13_ERR',str(e))
 print('APP_RMS_DONE',flush=True)
