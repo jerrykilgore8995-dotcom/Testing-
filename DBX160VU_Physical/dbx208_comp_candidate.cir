@@ -1,0 +1,45 @@
+* dbx208 RMS module, user-supplied drawing. 209 application surrogate.
+* CA3083 values: Intersil MM9710, rev 1997-03-13.
+.model CA3083 NPN(IS=10f XTI=3 EG=1.11 VAF=100 VAR=100 BF=112.8 ISE=99.086f NE=1.41
++ IKF=.1209 XTB=0 BR=16 ISC=116.12f NC=1.7 IKR=.0298 RC=10 CJC=.99171p
++ MJC=.333 VJC=.75 FC=.5 CJE=1.02p MJE=.333 VJE=.75 TR=10n TF=.27561n
++ ITF=.375 XTF=91.95 VTF=8.9 RE=0 RB=0)
+* LM301 seven-port macro, published TI model reproduced in cited source.
+.subckt LM301 P N Y VP VN C1 C8
+IBP P VN 250n
+IBN N VN 250n
+RIN P N 2meg
+CIN P N 3p
+BGM 0 C1 I={max(-3.75e-06,min(3.75e-06,4.7125e-05*(v(P)-v(N))))}
+RDOM C1 0 1.061G
+CDOM C1 0 2p
+RREF C8 0 1
+BCL C1 0 I={0.001*(max(0,v(C1)-(v(VP)-2)/4.0)+min(0,v(C1)-(v(VN)+2)/4.0))}
+BDRIVE Y0 0 V={max(v(VN)+2,min(v(VP)-2,4.0*v(C1)))}
+RO Y0 Y 75
+.ends LM301
+* Inputs: current, output, averaging capacitor, trim, symmetry (PAD4), supply, ground.
+.subckt DBX208 IN OUT CAP TRIM SYM VP VN GND
+Q14 IN IN DLOG CA3083
+Q15 DLOG DLOG LOG CA3083
+Q13 LOG LOG IN CA3083
+Q11 CAP CAP LOG CA3083
+Q12 CAP CAP LOG2 CA3083
+QOUT OUT OUT CAP D208Q
+XIC1 GND IN LOG VP VN COMP1 COMP8 LM301
+XIC2 REF SYM LOG2 VP VN COMP2 COMP28 LM301
+R1 TRIM GND 4.7k
+R2 IN TRIM 22meg
+R3 CF GND 100k
+R4 LOG2 CF 100k
+R5 LOG2 SYM 6.04k
+R6 REF GND 1k
+R7 LOG SYM 3.02k
+R8 SUB VN 22meg
+C1 COMP1 COMP8 15p
+C2 CF IN 10p
+C3 IN COMP1 150p
+C4 COMP2 COMP28 15p
+C5 SUB GND 1n
+.ends DBX208
+
