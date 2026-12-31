@@ -166,7 +166,7 @@ public:
         supply(input,threshold,ratio,makeup);
         prepareHistory();
         std::copy(previous.begin(),previous.end(),x.begin());
-        if (newton(12,0.16) || continueSource(input,threshold,ratio,makeup)) {
+        if (newton(40,0.16) || continueSource(input,threshold,ratio,makeup)) {
             accept(false);
             lastInput=input;
         } else if (retry(input,threshold,ratio,makeup)) {
@@ -195,6 +195,7 @@ public:
         code<<"}\n";
     }
     unsigned failures() const { return misses; }
+    unsigned fallbackCount() const {return pivotFallbacks;}
     unsigned refinedSamples() const { return subdivisions; }
     double rawOutput() const { return x[deck.out]-x[deck.outMinus]; }
 
@@ -230,7 +231,7 @@ private:
             int i=1;
             for (;i<=count;++i) {
                 supply(std::lerp(lastInput,input,static_cast<double>(i)/count),threshold,ratio,makeup);
-                if (!newton(16,0.16)) break;
+                prepareHistory(); if (!newton(40,0.16)) break;
             }
             if (i>count) return true;
         }
@@ -257,7 +258,7 @@ private:
             for (int i=1;i<=count;++i) {
                 supply(std::lerp(lastInput,input,static_cast<double>(i)/count),threshold,ratio,makeup);
                 prepareHistory();
-                if (!newton(14,0.16)) {solved=false;break;}
+                if (!newton(40,0.16)) {solved=false;break;}
                 accept(false);
             }
             if (solved) break;
@@ -542,7 +543,20 @@ private:
     bool newton(int iterations,double limit) {
         for (int iter=0;iter<iterations;++iter) {
             stampStep();
-            if (!matrix.solve()) return false;
+            if (!matrix.solve()) {
+                // Fixed Markowitz pivots can vanish during device-region changes.
+                // Rebuild the *uneliminated* physical Jacobian, not the cached LU.
+                ++pivotFallbacks;
+                std::swap(matrix,fallback);
+                matrix.resize(deck.size);
+                diodeStorage.clear();bjtStorage.clear();
+                stampLinear();stampNonlinear<true>();
+                const bool ok=matrix.solveRaw();
+                auto delta=matrix.x;
+                std::swap(matrix,fallback);
+                if(!ok)return false;
+                matrix.x=std::move(delta);
+            }
             double maxNode=0, maxBranch=0;
             for (int i=0;i<deck.nodes;++i) maxNode=std::max(maxNode,std::abs(matrix.x[i]));
             for (int i=deck.nodes;i<deck.size;++i) maxBranch=std::max(maxBranch,std::abs(matrix.x[i]));
@@ -616,7 +630,7 @@ private:
 #endif
     std::vector<int> diodeStorage,bjtStorage;
     std::vector<double> constantRhs,sampleRhs;
-    Sparse matrix;
+    Sparse matrix,fallback; unsigned pivotFallbacks=0;
     std::vector<double> x,previous,fixed,savedNodes;
     std::vector<History> savedHistory;
     double inverse=0,history1=0,history2=0,ratioG=0;
