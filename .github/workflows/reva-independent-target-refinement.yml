@@ -1,0 +1,45 @@
+name: Rev A separate timing and audio target refinement
+on:
+  push:
+    branches: [1176-reva-reduced-20shard-validation]
+    paths:
+      - '1176-blue-stripe/validation_reva/split_targets/**'
+      - '.github/workflows/reva-independent-target-refinement.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  refine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - name: Load completed original reference shard
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 52942999375
+          name: reva-reference-shard-${{ matrix.shard }}
+          path: prior
+      - name: Compile long high-resolution reference
+        run: g++ -O3 -std=c++17 -march=native -fno-math-errno 1176-blue-stripe/validation_reva/long_attack_bench.cpp -o long_attack_bench
+      - name: Independent C1-off timing refinement with C1-on audio target
+        timeout-minutes: 75
+        run: python 1176-blue-stripe/validation_reva/split_targets/refine.py --shard ${{ matrix.shard }} --prior prior --out refined --bench ./long_attack_bench
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: split-targets-shard-${{ matrix.shard }}
+          path: refined
+          if-no-files-found: warn
