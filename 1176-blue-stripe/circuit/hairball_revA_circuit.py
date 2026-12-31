@@ -8,12 +8,17 @@ from passives import cc_model,cap_branches
 SRC='hairball_revA_v114_nominal.lib'
 LIB='hairball_revA_v114_physical.lib'
 MODEL='hairball_revA_v114_devices.lib'
+SEL_LIB='hairball_revA_v114_selected_physical.lib'
+# Selected-in-tolerance build: C22 10% low, R54 5% low, 5M release track 4% low.
+SELECTED_C22=.198e-6
+SELECTED_R54=1140.
+SELECTED_R56=4.8e6
 # Three-deck 600-ohm T-pad; mechanical taper not published. Fraction specifies
 # 0..80 dB ideal electrical attenuation, not angular knob calibration.
 def pad(u):
     k=10**(80*(1-u)/20)
     return max(.01,600*(k-1)/(k+1)),min(1e12,1200*k/max(k*k-1,1e-12))
-def prepare():
+def prepare(selected=False):
     source=(SP/'circuit.lib').read_text()
     blocks=[]
     def copy(name,changes=()):
@@ -40,7 +45,9 @@ R1B MID INM {RSHUNT}
 R1C MID PRI {RSER}
 .ends HB_TPAD'''.strip())
     raw='\n\n'.join(blocks)+'\n'
-    (SP/SRC).write_text(raw)
+    if selected:
+        raw=raw.replace('C22 CV GND .22u','C22 CV GND .198u').replace('R54 DET ATW 1.2k','R54 DET ATW 1140').replace('5Meg*REL','4.8Meg*REL').replace('5Meg*(1-REL)','4.8Meg*(1-REL)')
+    if not selected:(SP/SRC).write_text(raw)
     # Use existing passive model family with the schematic's exact nominal C/R.
     def val(s):
         units={'u':1e-6,'p':1e-12,'n':1e-9,'k':1e3,'meg':1e6}
@@ -61,7 +68,7 @@ R1C MID PRI {RSER}
             if name in ['C6','C11','C16']:lst.append(ln)
             else:lst.extend(cap_branches(b+'_'+name,a,n,C,C>=6e-6 or name=='C17'))
         else:lst.append(ln)
-    (SP/LIB).write_text('\n'.join(lst)+'\n')
+    (SP/(SEL_LIB if selected else LIB)).write_text('\n'.join(lst)+'\n')
     # Real device identity, existing fitted 2N3707 noise family and selected
     # 2N5457. 2N3391A Fairchild model from mirrored manufacturer card.
     sc=(SP/'models.lib').read_text()
@@ -74,10 +81,10 @@ R1C MID PRI {RSER}
 .model HB_3707_NOISE NPN(IS=5.911f XTI=3 EG=1.11 VAF=62.37 BF=535.1 NE=1.311 ISE=5.911f IKF=13.31m XTB=1.5 BR=1.321 NC=2 RC=1.61 CJC=4.017p MJC=.3174 VJC=.75 FC=.5 CJE=4.973p MJE=.4146 VJE=.75 TR=4.708n TF=819.6p ITF=.35 VTF=4 XTF=7 RB=10 KF=1.45256634019e-14 AF=1)
 .model HB_GE D(IS=100n N=1.1 RS=2 CJO=10p BV=50)
 ''')
-def netlist(*,ratio=20,rotation=.5,output=.2,attack=1,release=0,bias=.15,dbu=-10,frequency=2000,gr=True,physical=True,secondary=27.5,rsec=3.,magnetic=True,advanced=True,all_buttons=False,meter_null=.5,meter_zero=.5,meter_tracking=1000,relay_load=False,**kw):
+def netlist(*,ratio=20,rotation=.5,output=.2,attack=1,release=0,bias=.15,dbu=-10,frequency=2000,gr=True,physical=True,secondary=27.5,rsec=3.,magnetic=True,advanced=True,all_buttons=False,meter_null=.5,meter_zero=.5,meter_tracking=1000,relay_load=False,selected=False,**kw):
     ser,sh=pad(rotation);amp=2*.775*math.sqrt(2)*10**(dbu/20)
     lines=['Hairball FET/RACK A v1.14 independent circuit',
-    '.include '+MODEL,'.include stage5_devices.lib','.include '+(LIB if advanced else SRC),'.include cj_p12.lib','.include '+('m6_lossfit.lib' if magnetic else 'm6_nonlinear_native.lib'),
+    '.include '+MODEL,'.include stage5_devices.lib','.include '+((SEL_LIB if selected else LIB) if advanced else SRC),'.include cj_p12.lib','.include '+('m6_lossfit.lib' if magnetic else 'm6_nonlinear_native.lib'),
     '.options reltol=.0005 abstol=1e-12 vntol=1e-7 method=gear maxord=2','.temp 27',
     f'VIN SRC 0 SIN(0 {amp} {frequency}) AC 2','RGEN SRC INP 600']
     if physical:

@@ -8,9 +8,11 @@
 #include <utility>
 #include "q1_channel.hpp"
 namespace native1176 {
-enum class Kind {R,C,CQ,RV,V,L,E,F,G,MAG,PWL,J,Q,D,ACV,REVLEAK};
+enum class Kind {R,C,CQ,RV,V,L,E,F,G,MAG,PWL,J,Q,D,ACV,REVLEAK,PLAY,EXLOSS};
 struct Device {Kind kind; int n[5]; double p[25];};
-#ifdef REVA_FACTORY125_SELECTED_FD333
+#if defined(REVA_HAIRBALL_V114)
+#include "netlist_hairball_v114.hpp"
+#elif defined(REVA_FACTORY125_SELECTED_FD333)
 #include "netlist_factory125_selected_fd333.hpp"
 #else
 #include "netlist_generated.hpp"
@@ -77,7 +79,7 @@ class Solver {
  Plan scratch;std::array<Plan,10> plans;std::array<bool,10> planValid{};Plan* active=&scratch;bool plansReady=false;
  double rate=0,alpha=0,mainsPhase=0,mainsCos=1;double prevInput=0,prevD=0,prevD2=0,cor=0,pwr=0;
  bool dc=true, buildJac=true; int age=0;
- int iterations=0,failures=0,retries=0;std::array<double,18> ctrlG{};
+ int iterations=0,failures=0,retries=0;std::array<double,20> ctrlG{};
  inline double& A(int r,int c){return jac[r*N+c];}
  inline double V(int a,int b) const{return x[a]-x[b];}
  template<bool U> inline void mat(int r,int c,double y){if constexpr(U){if(r&&c)A(r,c)+=y;}}
@@ -96,6 +98,12 @@ class Solver {
          // direction is cathode-to-anode, no alteration of the forward diode.
          const double z=std::tanh((v-p[1])/p[2]);
          scalar<U>(a,b,p[0]*(1.+z),pattern?1:p[0]*(1.-z*z)/p[2]);break;}
+       case Kind::PLAY:{
+         double w=V(c,e),z=std::max(w-p[0],0.)+std::min(w+p[0],0.);
+         cur(a,b,p[1]*z);cross<U>(a,b,c,e,pattern?p[1]:(std::abs(w)>p[0]?p[1]:0.));break;}
+       case Kind::EXLOSS:{
+         double z=std::abs(v)+p[1],r=std::sqrt(z);
+         scalar<U>(a,b,p[0]*v/r,p[0]*(1/r-.5*std::abs(v)/(z*r)));break;}
        case Kind::RV:{double z=1-p[1]*std::abs(v);scalar<U>(a,b,v/p[0]*(1/z-1),((1/(z*z))-1)/p[0]);break;}
        case Kind::C:case Kind::CQ:{double q=p[0]*(v+p[1]*v*v+p[2]*v*v*v),g=p[0]*(1+2*p[1]*v+3*p[2]*v*v);D2 z=dyn({q,g,0},id,0);scalar<U>(a,b,z.v,pattern?1:z.a);break;}
        case Kind::ACV:case Kind::V:case Kind::E:case Kind::L:{
@@ -240,6 +248,7 @@ class Solver {
      if((std::max(v,v-dv)>.25||(p[7]<1e20&&std::min(v,v-dv)<-knee))&&std::abs(dv)>1.3e-3)return false;
    }
    if constexpr(d.kind==Kind::CQ||d.kind==Kind::RV){if(std::abs(delta[a]-delta[b])>.075)return false;}
+   if constexpr(d.kind==Kind::PLAY){if(std::abs(delta[c]-delta[d.n[3]])>1e-5)return false;}
    if constexpr(d.kind==Kind::MAG||d.kind==Kind::PWL){if(std::abs(delta[c])>.0002)return false;}
    return true;
  }
@@ -266,10 +275,22 @@ class Solver {
  void setControls(double input,double output,double attack,double release,int ratio,bool gr=true,bool all=false){
    auto track=[](double x,double end,double mid){double k=2*std::log(end/mid-1);return std::max(.01,end*std::expm1(k*x)/std::expm1(k));};
    input=std::clamp(input,0.,1.);output=std::clamp(output,0.,1.);attack=std::clamp(attack,0.,1.);release=std::clamp(release,0.,1.);
+   #ifdef REVA_HAIRBALL_V114
+   const double k=std::pow(10.,4*(1-input));
+   const double series=std::max(.01,600*(k-1)/(k+1));
+   const double shunt=std::min(1e12,1200*k/std::max(k*k-1,1e-12));
+   ctrlG[1]=ctrlG[18]=1/series;ctrlG[2]=1/shunt;
+   ctrlG[19]=1/std::max(.001,2000*calibratedBias);
+#else
    ctrlG[1]=1/track(1-input,315000,6000);ctrlG[2]=1/track(input,35000,80);
+#endif
    ctrlG[3]=1/std::max(.01,250000*(1-output));ctrlG[4]=1/std::max(.01,250000*output);
    ctrlG[5]=1/std::max(.001,25000*attack);ctrlG[6]=1/std::max(.001,25000*(1-attack));
+   #ifdef REVA_HAIRBALL_V114
+   ctrlG[7]=1/std::max(.001,releaseTrack*release);ctrlG[8]=1/std::max(.001,releaseTrack*(1-release));
+#else
    ctrlG[7]=1/std::max(.001,5e6*release);ctrlG[8]=1/std::max(.001,5e6*(1-release));
+#endif
    const int rr[]={4,8,12,20};for(int i=0;i<4;++i){ctrlG[9+i]=(gr&&(all||rr[i]==ratio))?100:0;ctrlG[13+i]=(all||rr[i]==ratio)?100:0;}
    ctrlG[17]=gr?0:1000;age=0;
    int ix=(all?4:ratio==4?0:ratio==8?1:ratio==12?2:3)+(gr?0:5);if(plansReady&&planValid[ix])active=&plans[ix];
@@ -316,6 +337,12 @@ class Solver {
    last2=last;last=prev;commit();return x[outNode];
  }
  double cv()const{return x[cvNode];}
+#ifdef REVA_HAIRBALL_V114
+ double gate()const{return x[gateNode];}
+ double inputVolts()const{return x[inputNode];}
+ double meterVolts()const{return x[meterPlusNode]-x[meterMinusNode];}
+ void setBias(double b){ctrlG[19]=1/std::max(.001,2000*b);age=0;}
+#endif
  double nodeVoltage(int i)const{return x[i];}
  int fails()const{return failures;}
  int fallbacks()const{return retries;}

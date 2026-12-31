@@ -13,15 +13,16 @@ class Processor final : public juce::AudioProcessor {
 public:
  juce::AudioProcessorValueTreeState apvts;
  std::unique_ptr<Core> core;std::unique_ptr<OS> dsp;
- std::atomic<float> meterDb{0},vuDb{-20};std::atomic<int> unresolved{0};
+ std::atomic<float> meterDb{0},vuDb{-20};
+ double meterSmooth=0;std::atomic<int> unresolved{0};
  float last[7]={-1,-1,-1,-1,-1,-1,-1};int activeOS=2;
  // -18dBFS = +4dBu at the nominal matched 600-ohm input.
  static constexpr double fsVolts=.775*1.4142135623730951*12.589254117941675;
  static juce::AudioProcessorValueTreeState::ParameterLayout layout(){
    using F=juce::AudioParameterFloat;using C=juce::AudioParameterChoice;using B=juce::AudioParameterBool;
    juce::AudioProcessorValueTreeState::ParameterLayout l;
-   l.add(std::make_unique<F>(juce::ParameterID{"input",1},"Input",juce::NormalisableRange<float>(0,1),.5681116f));
-   l.add(std::make_unique<F>(juce::ParameterID{"output",1},"Output",juce::NormalisableRange<float>(0,1),.2603909f));
+   l.add(std::make_unique<F>(juce::ParameterID{"input",1},"Input",juce::NormalisableRange<float>(0,1),float(native1176::initialInput)));
+   l.add(std::make_unique<F>(juce::ParameterID{"output",1},"Output",juce::NormalisableRange<float>(0,1),float(native1176::initialOutput)));
    l.add(std::make_unique<F>(juce::ParameterID{"attack",1},"Attack",juce::NormalisableRange<float>(0,1),1.f));
    l.add(std::make_unique<F>(juce::ParameterID{"release",1},"Release",juce::NormalisableRange<float>(0,1),1.f));
    l.add(std::make_unique<C>(juce::ParameterID{"ratio",1},"Ratio",juce::StringArray{"20","12","8","4","All"},3));
@@ -41,7 +42,7 @@ public:
    activeOS=val("os")>.5f?4:2;core=std::make_unique<Core>(rate*activeOS);dsp=std::make_unique<OS>(*core,activeOS);
    const int r[]={20,12,8,4,4};int index=juce::jlimit(0,4,int(val("ratio")));
    if(!core->prepareSwitchPlans(val("input"),val("output"),val("attack"),1.-val("release"),r[index],val("gr")>.5,index==4))unresolved.fetch_add(1);
-   setLatencySamples(OS::latency(activeOS));std::fill(std::begin(last),std::end(last),-1.f);
+   meterSmooth=0;setLatencySamples(OS::latency(activeOS));std::fill(std::begin(last),std::end(last),-1.f);
  }
  void releaseResources()override{dsp.reset();core.reset();}
  void processBlock(juce::AudioBuffer<float>& audio,juce::MidiBuffer&)override{
@@ -56,14 +57,24 @@ public:
    for(int i=0;i<audio.getNumSamples();++i){
       // The real input source has Thevenin amplitude twice matched terminal volts.
       double y=dsp->process(2*fsVolts*x[i]);energy+=y*y;x[i]=float(y/fsVolts);
+#ifdef REVA_HAIRBALL_V114
+      // Actual bridge current, with a mechanical VU response; tracking is
+      // a nominal trim and is not claimed as hardware-calibrated.
+      const double coeff=1.-std::exp(-1./(.065*getSampleRate()));
+      meterSmooth+=coeff*(core->meterVolts()-meterSmooth);
+#endif
    }
    unresolved.store(core->fails());
    double rms=std::sqrt(energy/std::max(1,audio.getNumSamples()));
    vuDb.store(float(20*std::log10(std::max(rms/.775,1e-12))));
    // Development meter proxy from the physical gain-cell divider. The actual
    // historical GR-meter bridge and ballistics are not yet ported/validated.
+#ifdef REVA_HAIRBALL_V114
+   meterDb.store(float(20*std::log10(std::max(1.e-6,meterSmooth/(3900.*9.927236447904545e-5)))));
+#else
    auto q=reva::channel(.001,core->cv(),0,reva::onsemi_region);
    double g=std::max(0.,q.d_drain);meterDb.store(float(-20*std::log10(1+27000*g)));
+#endif
  }
  void getStateInformation(juce::MemoryBlock& b)override{auto xml=apvts.copyState().createXml();copyXmlToBinary(*xml,b);}
  void setStateInformation(const void* d,int n)override{if(auto xml=getXmlFromBinary(d,n))if(xml->hasTagName(apvts.state.getType()))apvts.replaceState(juce::ValueTree::fromXml(*xml));}

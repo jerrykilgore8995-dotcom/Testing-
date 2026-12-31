@@ -1,0 +1,37 @@
+name: Hairball Rev A - Windows VST3
+on:
+  push:
+    branches: [1176-hairball-v114-vst3]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure existing JUCE GUI and direct Hairball circuit
+        run: cmake -S 1176-blue-stripe -B build-1176 -A x64 -DBUILD_EXPERIMENTAL_VST3=ON -DBUILD_HAIRBALL_V114=ON -DBUILD_FACTORY125_SELECTED_CANDIDATE=OFF
+      - name: Build Windows x64 VST3 and native diagnostics
+        run: cmake --build build-1176 --config Release --parallel 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 1176-Blue-Stripe-Hairball-Windows-x64
+          path: build-1176/BlueStripeCircuitLab_artefacts/Release/VST3
+          if-no-files-found: error
+      - name: Measure factory release and attack on the exact VST3 DSP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build-1176/factory-results | Out-Null
+          $bench = "./build-1176/Release/HairballFactoryNative.exe"
+          foreach ($os in 2,4) {
+            foreach ($r in 0,1) {
+              & $bench $os $r 1 release > "build-1176/factory-results/release-${os}-${r}.csv"
+              & $bench $os 0 $r attack > "build-1176/factory-results/attack-${os}-${r}.csv"
+              & $bench $os $r 1 off > "build-1176/factory-results/off-${os}-${r}.csv"
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Hairball-VST3-native-factory-measurements
+          path: build-1176/factory-results

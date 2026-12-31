@@ -12,6 +12,14 @@ board=sys.argv[1] if len(sys.argv)>1 else 'factory_125'
 ratio=int(sys.argv[2]) if len(sys.argv)>2 else 4
 physical=('physical' in sys.argv[3:]); runtime=('runtime' in sys.argv[3:])
 selected='selected-fd333-upper' in sys.argv[3:]
+hairball=board=='hairball_v114'
+if hairball:
+    from hairball_revA_circuit import netlist as hb_netlist, prepare as hb_prepare
+    hb_selected='selected-hb' in sys.argv[3:]
+    hb_prepare(hb_selected)
+    hb_cal=json.loads((P/'results'/'hairball_revA_loaded'/'qbias.json').read_text())
+    hb_setup=json.loads((P/'results'/'hairball_revA_loaded'/'setup_0_1.json').read_text())['kw']
+    assert physical and runtime, 'Hairball export uses complete loaded physical circuit'
 if selected:
     if board!='factory_125' or physical or 'esr' not in sys.argv[3:]:
         raise ValueError('Selected diagnostic profile is factory_125 nominal rails ESR only')
@@ -19,13 +27,16 @@ if selected:
     prepare()
     candidate=next(x for x in json.loads((P/'results'/'factory125_discharge_sweep_selected.json').read_text()) if x.get('case')=='selected_5457_leak_3na')
 r=json.loads((P/'results'/f'stage9_full_exact_{ratio}.json').read_text())
+if hairball:r.update(rotation=hb_setup['rotation'],output_rotation=hb_setup['output'])
 if board=='factory_125':
     cal=json.loads((P/'results'/'factory125_qbias.json').read_text())
     r.update(rotation=cal['input_rotation'],output_rotation=cal['output_rotation'])
 components='esr' if 'esr' in sys.argv[3:] else True
 def source(b,dbu=-100,gr=True):
     make=candidate_netlist if selected else netlist
-    n=make(ratio=ratio,rotation=r['rotation'],output=r['output_rotation'],bias=b,dbu=dbu,gr=gr,attack=1,release=0,components=components,psu=physical,native_magnetic=True,fet_profile='onsemi_region',ratio_board=board)
+    if hairball:
+        n=hb_netlist(**(hb_setup|dict(ratio=ratio,gr=gr,bias=b,dbu=dbu,physical=True,relay_load=True,attack=1,release=0,selected=hb_selected)))
+    else:n=make(ratio=ratio,rotation=r['rotation'],output=r['output_rotation'],bias=b,dbu=dbu,gr=gr,attack=1,release=0,components=components,psu=physical,native_magnetic=True,fet_profile='onsemi_region',ratio_board=board)
     if runtime and gr:
         contacts=[]
         for k in (4,8,12,20):
@@ -35,7 +46,7 @@ def source(b,dbu=-100,gr=True):
 s=Spice();bench=SP/'stage10_native_ref.cir'
 def gain(b):
     bench.write_text(source(b,gr=False));s.source(bench);s.cmd('ac lin 1 1000 1000');return 20*np.log10(abs(s.vec('v(blue)')[0]))
-bias=json.loads((P/'results'/('factory125_qbias.json' if board=='factory_125' else 'reva_qbias.json')).read_text())['bias']
+bias=hb_cal['bias'] if hairball else json.loads((P/'results'/('factory125_qbias.json' if board=='factory_125' else 'reva_qbias.json')).read_text())['bias']
 if selected:bias=candidate['calibration_bias']
 bench.write_text(source(bias));s.source(bench);s.cmd('op')
 def lines(t):return [re.sub(r'\s+',' ',x.strip()) for x in re.sub(r'\n\s*\+\s*',' ',t).splitlines() if x.strip() and not x.lstrip().startswith('*')]
@@ -61,7 +72,7 @@ def add(kind,ns,v=(),ident=''):
     dev.append((kind,ns,list(v),ident))
 def val(s,par):
     if s.startswith('{'):
-        q=s[1:-1].upper().replace('1M,','0.001,').replace('5MEG','5000000').replace('120K','120000')
+        q=re.sub(r'(?<![A-Z0-9_])([0-9.]+(?:E[-+]?\d+)?)(MEG|[FPNUMKG])\b',lambda m:str(num(m.group(0))),s[1:-1].upper())
         return float(eval(q,{'__builtins__':{},'MAX':max},par))
     return num(s)
 def flatten(seq,prefix='',ports={},par={}):
@@ -82,6 +93,7 @@ def flatten(seq,prefix='',ports={},par={}):
             flatten(body,name+'.',{k.upper():(n(v),list(nodes.keys()))[1][n(v)] for k,v in zip(ports2,p[1:k-1])},pa|params(' '.join(p[k+1:])))
         elif kind=='R':
             var={'XATT.R1A':1,'XATT.R1B':2,'R23A':3,'R23B':4,'XDET.R55A':5,'XDET.R55B':6,'XDET.R56A':7,'XDET.R56B':8,'RSCINPUT':17}
+            if hairball:var.update({'XATT.R1C':18,'XDET.R59':19})
             for j,rr in enumerate((4,8,12,20)):
                 var[f'RSW_A{rr}']=9+j;var[f'RSW_B{rr}']=13+j
             add('R',[n(p[1]),n(p[2])],[val(p[3],par),var.get(name,0) if runtime else 0],name)
@@ -101,11 +113,26 @@ def flatten(seq,prefix='',ports={},par={}):
                 add('RV',[n(p[1]),n(p[2])],list(map(float,m.groups())),name)
             elif name.endswith('BMAG'):
                 a=n('FLUX')
-                if 'pwl' in l.lower():
+                if hairball and 'abs(V(FLUX)' in l:
+                    base=float(re.search(r'I\s*=\s*([\d.e+-]+)\*V\(FLUX\)',l,re.I)[1])
+                    terms=[tuple(map(float,z)) for z in re.findall(r'\(([\d.e+-]+)\)\*\(V\(FLUX\)\+\(abs\(V\(FLUX\)-([\d.e+-]+)\)',l,re.I)]
+                    assert len(terms)>100
+                    knots=[-terms[-1][1]*2]+[-t[1] for t in reversed(terms)]+[0]+[t[1] for t in terms]+[terms[-1][1]*2]
+                    def law(x):return base*x+sum(k*(x+(abs(x-b)-abs(x+b))/2) for k,b in terms)
+                    idx=len(pwl);pwl.extend((x,law(x)) for x in knots);add('PWL',[n(p[1]),n(p[2]),a],[idx,len(knots)],name)
+                elif 'pwl' in l.lower():
                     xy=list(map(float,re.search(r'pwl\(v\(FLUX\),\s*(.*)\)',l,re.I)[1].split(',')));idx=len(pwl);pwl.extend(zip(xy[::2],xy[1::2]));add('PWL',[n(p[1]),n(p[2]),a],[idx,len(xy)//2],name)
                 else:
                     m=re.search(r'V\(FLUX\)/([\d.e+-]+)\+([\d.e+-]+)\*',l,re.I)
                     add('MAG',[n(p[1]),n(p[2]),a],list(map(float,m.groups())),name)
+            elif hairball and re.search(r'\.BPLAY\d+$',name):
+                r=float(re.search(r'-([\d.e+-]+),0\)',l)[1])
+                add('PLAY',[n(p[1]),n(p[2]),n('FLUX'),n(p[2])],[r,1e6],name)
+            elif hairball and re.search(r'\.BSTOP\d+$',name):
+                k=float(re.search(r'I=([\d.e+-]+)\*',l)[1])
+                add('G',[n(p[1]),n(p[2]),n('FLUX'),n('PLAY'+name.split('BSTOP')[-1])],[k],name)
+            elif hairball and name.endswith('.BEX'):
+                k=float(re.search(r'I=([\d.e+-]+)\*',l)[1]);add('EXLOSS',[n(p[1]),n(p[2])],[k,1e-6],name)
             else:raise ValueError(l)
         elif kind in ('V','L','E'):
             # Branch IDs allocated after nodes for MNA.
@@ -143,9 +170,9 @@ for b in branch:
     try:x.append(float(s.vec(key+'#branch')[0]))
     except ValueError:x.append(0)
 def ar(a):return '{'+','.join(f'{v:.17g}' if isinstance(v,(int,float,np.float64)) else str(v) for v in a)+'}'
-header=P/'realtime'/('netlist_factory125_selected_fd333.hpp' if selected else 'netlist_generated.hpp')
+header=P/'realtime'/('netlist_hairball_v114.hpp' if hairball else 'netlist_factory125_selected_fd333.hpp' if selected else 'netlist_generated.hpp')
 header.write_text('// stage 10 generated from '+board+(' selected FD333 upper-bound leakage experimental' if selected else '')+' passive='+str(components)+' ratio '+str(ratio)+(' physical rails' if physical else ' nominal rails')+'\n'+f'constexpr bool runtimeControls={str(runtime).lower()}; constexpr double initialInput={r["rotation"]:.17g},initialOutput={r["output_rotation"]:.17g}; constexpr int initialRatio={ratio}; constexpr int N={N}; constexpr int Nnode={len(nodes)}; constexpr int outNode={nodes["BLUE"]}; constexpr int cvNode={nodes["CV"]}; constexpr int inputBranch={len(nodes)+branch["VIN"]};\n'+
-    'static const double dcInitial[N]='+ar(x)+';\nstatic const char* names[N]={'+','.join('"'+n+'"' for n in [*nodes,*branch])+'};\nstatic const double curve[][2]={'+','.join(ar(v) for v in pwl)+'};\n'+
+    (f'constexpr int gateNode={nodes["XGR.GATE"]},inputNode={nodes["INP"]},meterPlusNode={nodes["XMETER.MP"]},meterMinusNode={nodes["XMETER.MN"]}; constexpr double calibratedBias={bias:.17g},releaseTrack={4.8e6 if hb_selected else 5e6:.17g};\n' if hairball else '')+'static const double dcInitial[N]='+ar(x)+';\nstatic const char* names[N]={'+','.join('"'+n+'"' for n in [*nodes,*branch])+'};\nstatic const double curve[][2]={'+','.join(ar(v) for v in pwl)+'};\n'+
     'static constexpr Device devices[]={\n'+',\n'.join('{Kind::'+k+','+ar([ix(a) for a in ns])+','+ar(v)+'}' for k,ns,v,name in dev)+'\n};\n')
 print('export',N,'unknowns',len(dev),'devices',len(pwl),'PWL points','bias',bias)
 if 'no-reference' in sys.argv[3:]:sys.exit(0)
