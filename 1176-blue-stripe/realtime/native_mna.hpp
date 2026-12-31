@@ -8,9 +8,13 @@
 #include <utility>
 #include "q1_channel.hpp"
 namespace native1176 {
-enum class Kind {R,C,CQ,RV,V,L,E,F,G,MAG,PWL,J,Q,D,ACV};
+enum class Kind {R,C,CQ,RV,V,L,E,F,G,MAG,PWL,J,Q,D,ACV,REVLEAK};
 struct Device {Kind kind; int n[5]; double p[25];};
+#ifdef REVA_FACTORY125_SELECTED_FD333
+#include "netlist_factory125_selected_fd333.hpp"
+#else
 #include "netlist_generated.hpp"
+#endif
 constexpr int ND=sizeof(devices)/sizeof(devices[0]);
 constexpr double VT=0.0258649257863;
 // Dual-number derivatives with respect to two independent junction voltages.
@@ -87,6 +91,11 @@ class Solver {
      constexpr auto &d=devices[id];constexpr int a=d.n[0],b=d.n[1],c=d.n[2],e=d.n[3],f=d.n[4];const auto *p=d.p;const double v=V(a,b);
      switch(d.kind){
        case Kind::R:{const double g=p[1]>0?(pattern?1:ctrlG[int(p[1])]):1/p[0];scalar<U>(a,b,v*g,g);break;}
+       case Kind::REVLEAK:{
+         // Independent FD333 reverse leakage diagnostic. SPICE BL2/BL3
+         // direction is cathode-to-anode, no alteration of the forward diode.
+         const double z=std::tanh((v-p[1])/p[2]);
+         scalar<U>(a,b,p[0]*(1.+z),pattern?1:p[0]*(1.-z*z)/p[2]);break;}
        case Kind::RV:{double z=1-p[1]*std::abs(v);scalar<U>(a,b,v/p[0]*(1/z-1),((1/(z*z))-1)/p[0]);break;}
        case Kind::C:case Kind::CQ:{double q=p[0]*(v+p[1]*v*v+p[2]*v*v*v),g=p[0]*(1+2*p[1]*v+3*p[2]*v*v);D2 z=dyn({q,g,0},id,0);scalar<U>(a,b,z.v,pattern?1:z.a);break;}
        case Kind::ACV:case Kind::V:case Kind::E:case Kind::L:{
