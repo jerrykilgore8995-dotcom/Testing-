@@ -1,0 +1,92 @@
+name: Factory Rev A serial 125-216 audit
+on:
+  push:
+    branches: [1176-reva-125-216-factory-audit]
+    paths: ['.github/workflows/factory125-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        ratio: [4, 8, 12, 20, 0]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: 1176-blue-stripe
+    env:
+      FACTORY125_RATIO: ${{ matrix.ratio }}
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install circuit simulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libngspice0
+          python -m pip install numpy scipy
+      - name: Regenerate factory circuit and verify actual topology
+        run: |
+          python circuit/build_closed_loop.py
+          python circuit/factory125_calibrate.py
+          python circuit/stage10_export_native.py factory_125 4 runtime esr no-reference
+          python circuit/factory125_topology_audit.py
+      - name: SPICE 49 combinations, matched 5.8dB gain change
+        run: python -u circuit/factory125_timing.py full 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-ratio-${{ matrix.ratio }}
+          path: |
+            1176-blue-stripe/results/factory125_full_timing.*
+            1176-blue-stripe/results/factory125_traces/
+            1176-blue-stripe/results/factory125_topology_audit.json
+            1176-blue-stripe/results/factory125_qbias.json
+  attack:
+    strategy:
+      fail-fast: false
+      matrix:
+        ratio: [4, 8, 12, 20, 0]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 240
+    defaults:
+      run:
+        working-directory: 1176-blue-stripe
+    env:
+      FACTORY125_RATIO: ${{ matrix.ratio }}
+      FACTORY125_ATTACK_FULL: '1'
+      FACTORY125_WORKERS: '2'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libngspice0
+          python -m pip install numpy scipy
+      - run: |
+          python circuit/build_closed_loop.py
+          python circuit/factory125_calibrate.py
+          python -u circuit/factory125_attack.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: 20khz-attack-ratio-${{ matrix.ratio }}
+          path: 1176-blue-stripe/results/factory125_attack*
+  vst3-candidate:
+    runs-on: windows-2022
+    defaults:
+      run:
+        working-directory: 1176-blue-stripe
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure experimental audit VST3
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_EXPERIMENTAL_VST3=ON
+      - name: Compile VST3 candidate
+        run: cmake --build build --config Release --target BlueStripeCircuitLab_VST3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Factory-125-216-audit-candidate-Windows-x64
+          path: 1176-blue-stripe/build/**/*VST3*/**/*.vst3/**
+          if-no-files-found: error
