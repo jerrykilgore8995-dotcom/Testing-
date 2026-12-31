@@ -11,13 +11,21 @@ os.chdir(SP)
 board=sys.argv[1] if len(sys.argv)>1 else 'factory_125'
 ratio=int(sys.argv[2]) if len(sys.argv)>2 else 4
 physical=('physical' in sys.argv[3:]); runtime=('runtime' in sys.argv[3:])
+selected='selected-fd333-upper' in sys.argv[3:]
+if selected:
+    if board!='factory_125' or physical or 'esr' not in sys.argv[3:]:
+        raise ValueError('Selected diagnostic profile is factory_125 nominal rails ESR only')
+    from factory125_candidate_profile import prepare,candidate_netlist
+    prepare()
+    candidate=next(x for x in json.loads((P/'results'/'factory125_discharge_sweep_selected.json').read_text()) if x.get('case')=='selected_5457_leak_3na')
 r=json.loads((P/'results'/f'stage9_full_exact_{ratio}.json').read_text())
 if board=='factory_125':
     cal=json.loads((P/'results'/'factory125_qbias.json').read_text())
     r.update(rotation=cal['input_rotation'],output_rotation=cal['output_rotation'])
 components='esr' if 'esr' in sys.argv[3:] else True
 def source(b,dbu=-100,gr=True):
-    n=netlist(ratio=ratio,rotation=r['rotation'],output=r['output_rotation'],bias=b,dbu=dbu,gr=gr,attack=1,release=0,components=components,psu=physical,native_magnetic=True,fet_profile='onsemi_region',ratio_board=board)
+    make=candidate_netlist if selected else netlist
+    n=make(ratio=ratio,rotation=r['rotation'],output=r['output_rotation'],bias=b,dbu=dbu,gr=gr,attack=1,release=0,components=components,psu=physical,native_magnetic=True,fet_profile='onsemi_region',ratio_board=board)
     if runtime and gr:
         contacts=[]
         for k in (4,8,12,20):
@@ -28,6 +36,7 @@ s=Spice();bench=SP/'stage10_native_ref.cir'
 def gain(b):
     bench.write_text(source(b,gr=False));s.source(bench);s.cmd('ac lin 1 1000 1000');return 20*np.log10(abs(s.vec('v(blue)')[0]))
 bias=json.loads((P/'results'/('factory125_qbias.json' if board=='factory_125' else 'reva_qbias.json')).read_text())['bias']
+if selected:bias=candidate['calibration_bias']
 bench.write_text(source(bias));s.source(bench);s.cmd('op')
 def lines(t):return [re.sub(r'\s+',' ',x.strip()) for x in re.sub(r'\n\s*\+\s*',' ',t).splitlines() if x.strip() and not x.lstrip().startswith('*')]
 def num(s):
@@ -82,7 +91,12 @@ def flatten(seq,prefix='',ports={},par={}):
                 add('CQ',[n(p[1]),n(p[2])],list(map(float,a)),name)
             else:add('C',[n(p[1]),n(p[2])],[val(p[3],par)],name)
         elif kind=='B':
-            if '_VC' in name:
+            if name in ('XDET.BL2','XDET.BL3'):
+                # Exact smooth reverse leakage term from the candidate SPICE branch.
+                m=re.search(r'I=([0-9.e+-]+)\*\(1\+tanh\(\(v\([^)]*\)-([0-9.]+)\)/([0-9.]+)\)\)',l,re.I)
+                if not m:raise ValueError(l)
+                add('REVLEAK',[n(p[1]),n(p[2])],list(map(float,m.groups())),name)
+            elif '_VC' in name:
                 m=re.search(r'/([\d.e+-]+)\*\(1/\(1-([\d.e+-]+)\*abs',l)
                 add('RV',[n(p[1]),n(p[2])],list(map(float,m.groups())),name)
             elif name.endswith('BMAG'):
@@ -129,8 +143,8 @@ for b in branch:
     try:x.append(float(s.vec(key+'#branch')[0]))
     except ValueError:x.append(0)
 def ar(a):return '{'+','.join(f'{v:.17g}' if isinstance(v,(int,float,np.float64)) else str(v) for v in a)+'}'
-header=P/'realtime'/'netlist_generated.hpp'
-header.write_text('// stage 10 generated from '+board+' passive='+str(components)+' ratio '+str(ratio)+(' physical rails' if physical else ' nominal rails')+'\n'+f'constexpr bool runtimeControls={str(runtime).lower()}; constexpr double initialInput={r["rotation"]:.17g},initialOutput={r["output_rotation"]:.17g}; constexpr int initialRatio={ratio}; constexpr int N={N}; constexpr int Nnode={len(nodes)}; constexpr int outNode={nodes["BLUE"]}; constexpr int cvNode={nodes["CV"]}; constexpr int inputBranch={len(nodes)+branch["VIN"]};\n'+
+header=P/'realtime'/('netlist_factory125_selected_fd333.hpp' if selected else 'netlist_generated.hpp')
+header.write_text('// stage 10 generated from '+board+(' selected FD333 upper-bound leakage experimental' if selected else '')+' passive='+str(components)+' ratio '+str(ratio)+(' physical rails' if physical else ' nominal rails')+'\n'+f'constexpr bool runtimeControls={str(runtime).lower()}; constexpr double initialInput={r["rotation"]:.17g},initialOutput={r["output_rotation"]:.17g}; constexpr int initialRatio={ratio}; constexpr int N={N}; constexpr int Nnode={len(nodes)}; constexpr int outNode={nodes["BLUE"]}; constexpr int cvNode={nodes["CV"]}; constexpr int inputBranch={len(nodes)+branch["VIN"]};\n'+
     'static const double dcInitial[N]='+ar(x)+';\nstatic const char* names[N]={'+','.join('"'+n+'"' for n in [*nodes,*branch])+'};\nstatic const double curve[][2]={'+','.join(ar(v) for v in pwl)+'};\n'+
     'static constexpr Device devices[]={\n'+',\n'.join('{Kind::'+k+','+ar([ix(a) for a in ns])+','+ar(v)+'}' for k,ns,v,name in dev)+'\n};\n')
 print('export',N,'unknowns',len(dev),'devices',len(pwl),'PWL points','bias',bias)
