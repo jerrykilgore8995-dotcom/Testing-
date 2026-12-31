@@ -84,7 +84,20 @@ def expand(lines, prefix="", mapping=None, parent=None):
             continue
         pins = list(map(node,args[:3 if kind in "qj" else 2]))
         if kind in "dqj":
-            value = prefix+args[-1] if prefix+args[-1] in models else args[-1]
+            modelpos=3 if kind in "qj" else 2
+            raw_model=args[modelpos]
+            value=prefix+raw_model if prefix+raw_model in models else raw_model
+            if kind=="q" and len(args)>4:
+                attr=args[4]
+                area=evaluate(attr.split("=",1)[-1],env)
+                typ,md=models[value]
+                scaled=dict(md)
+                for k in ("is","ise","isc","ikf","ikr","cje","cjc"):
+                    if k in scaled:scaled[k]*=area
+                for k in ("rb","rc","re"):
+                    if k in scaled:scaled[k]/=area
+                value=name+"#area"
+                models[value]=(typ,scaled)
         elif kind in "rcvi":
             expr = " ".join(args[2:]) if kind=="r" else (args[3] if args[2] == "dc" else args[2])
             value = 0 if name in {"vinp","vinm"} else evaluate(expr, env)
