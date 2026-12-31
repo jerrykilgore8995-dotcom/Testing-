@@ -1,0 +1,20 @@
+[
+  {
+    "release": 0,
+    "spice_output_t63_ms": 301.74999999999994,
+    "native_output_t63_ms": 301.25,
+    "relative_error_percent": -0.1657000828500177,
+    "spice_gate_t63_ms": 275.74999999999994,
+    "native_gate_t63_ms": 275.25,
+    "rate": 88200
+  },
+  {
+    "release": 1,
+    "spice_output_t63_ms": 1010.7499999999998,
+    "native_output_t63_ms": 1015.25,
+    "relative_error_percent": 0.4452139500371155,
+    "spice_gate_t63_ms": 2176.7499999999995,
+    "native_gate_t63_ms": 2163.75,
+    "rate": 88200
+  }
+]
