@@ -1,0 +1,38 @@
+name: Hairball Rev A v1.14 - independent physical factory timing
+on:
+  push:
+    branches: [1176-hairball-reva-v114-factory-test]
+  workflow_dispatch:
+jobs:
+  physical-spice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: 1176-blue-stripe
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libngspice0
+      - run: python -m pip install numpy scipy
+      - name: Initial schematic and Q-bias / release
+        run: |
+          python circuit/hairball_revA_factory_test.py cal
+          python circuit/hairball_revA_meter_noise.py
+          python circuit/hairball_revA_factory_test.py release
+      - name: Attack endpoints and complete relay-loaded circuit
+        run: |
+          python circuit/hairball_revA_factory_test.py attack
+          python circuit/hairball_revA_loaded_recheck.py cal
+          python circuit/hairball_revA_loaded_recheck.py release
+          python circuit/hairball_revA_loaded_recheck.py attack
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Hairball-RevA-v114-factory-timing-and-traces
+          path: |
+            1176-blue-stripe/results/hairball_revA_factory/
+            1176-blue-stripe/results/hairball_revA_loaded/
+            1176-blue-stripe/spice/hairball_revA_v114_*.lib
