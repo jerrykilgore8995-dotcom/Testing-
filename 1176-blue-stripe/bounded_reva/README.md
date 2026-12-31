@@ -7,12 +7,12 @@ represented by its measured small-signal input port (78.2503 kΩ || 20.3 pF
 after the original 1 µF coupling capacitor). DC sidechain control is a
 closed-loop-reference fitted independent timing state, not a literal simulation
 of the removed control amp/rectifier transistors. The core has a fixed
-16-iteration maximum per sample, no recursive retries, no per-sample allocation.
+26-iteration maximum (6 primary + 20 fallback) per sample, no recursive retries, no per-sample allocation.
 
 Raw control voltage target and attack/release timing are fitted ONLY from
 C1-open direct measurements. C1-connected audio preamp fundamental
 measurements independently calibrate the transfer from raw control state to
-the analog gain cell. The actual C1 feedback component remains in the audio
+the analog gain cell. The independently calibrated gate-voltage domain is integrated before the physical gain cell, rather than applying a nonlinear transfer after integrating CV; this preserves 63% gate recovery without changing the static audio-transfer fit. The actual C1 feedback component remains in the audio
 network. C1-open distortion plays no role in the calibration. Physical
 component and PSU/noise parity must still be measured; aggregate output noise
 is a preliminary estimate from the physical reference, not per-device parity.

@@ -8,6 +8,8 @@ class Solver {
  AudioSolver audio;
  const DenseTiming& dense;
  double rate,attack=1,release=0,releaseTau=.0563567,releaseScale=1.0;
+ double cachedEnv=-1.,cachedLevel=-40.,cachedTarget=0,cachedMappedTarget=0,cachedAttackAlpha=1.,cachedReleaseLevel=1e9,cachedReleaseAlpha=0,cachedAudioReleaseAlpha=0;
+ double noiseScale=0;
  double cvState=0,audioState=0,halfPeak=0,priorHalfPeak=0,env=0,priorSec=0,peakLevel=-40.;
  int halfSamples=0,lastHalfSamples=1,ratioIndex=0;
  bool gainReduction=true,noise=false;
@@ -21,6 +23,10 @@ class Solver {
  static double cvTarget(int ratio,double l){
   double s=clamp((l+40)*10,0,600);int i=std::min(599,int(s));return lerp(fit::cv[ratio*601+i],fit::cv[ratio*601+i+1],s-i);
  }
+ static double mappedTarget(int ratio,double raw){
+   double u=clamp(raw*200,0,1100);int i=std::min(1099,int(u));
+   return lerp(fit::audioMap[ratio*1101+i],fit::audioMap[ratio*1101+i+1],u-i);
+ }
  static double table3(const float* src,int ri,double l,double a,double r,int nr){
   double u=clamp((l+20)*2,0,80),v=clamp(a*20,0,20),w=clamp(r*(nr-1),0,nr-1);
   int i=std::min(79,int(u)),j=std::min(19,int(v)),k=std::min(nr-2,int(w));
@@ -30,25 +36,25 @@ class Solver {
   double x1=lerp(lerp(get(i+1,j,k),get(i+1,j,k+1),wf),lerp(get(i+1,j+1,k),get(i+1,j+1,k+1),wf),vf);
   return lerp(x0,x1,uf);
  }
- void resetControl(){cvState=audioState=env=halfPeak=priorHalfPeak=priorSec=0;halfSamples=0;lastHalfSamples=1;peakLevel=-40.;audio.setDriveVoltage(qbias);}
+ void resetControl(){cvState=audioState=env=halfPeak=priorHalfPeak=priorSec=0;halfSamples=0;lastHalfSamples=1;peakLevel=-40.;cachedEnv=-1.;cachedReleaseLevel=1e9;audio.setDriveVoltage(qbias);}
  double noiseSample(){
    random^=random<<13;random^=random>>17;random^=random<<5;
    double u=(double(random)/4294967296.-.5)*3.464101615;
    // Aggregate output-noise first candidate, separately calibrated against
    // the physical SPICE PSD. No claim of per-device stochastic parity.
-   double w=u*.775*std::pow(10.,-74.05795/20.)*std::sqrt(rate/40000.);
+   double w=u*noiseScale;
    noiseHP+=noiseHighAlpha*(w-noiseHP);noiseLP+=noiseAlpha*(w-noiseHP-noiseLP);
    return noiseLP;
  }
  public:
  explicit Solver(double sr):audio(sr),dense(DenseTiming::instance()),rate(sr){
   noiseAlpha=1-std::exp(-2*3.141592653589793*20000/rate);
-  noiseHighAlpha=1-std::exp(-2*3.141592653589793*20/rate);
+  noiseHighAlpha=1-std::exp(-2*3.141592653589793*20/rate);noiseScale=.775*std::pow(10.,-74.05795/20.)*std::sqrt(rate/40000.);
  }
- void setRecoveryScale(double x){releaseScale=clamp(x,.4,1);}
+ void setRecoveryScale(double x){releaseScale=clamp(x,.4,1);cachedReleaseLevel=1e9;}
  void setC1Mode(int m){(void)m;} // production candidate: original C1-on audio only
  void setControls(double input,double output,double a,double r,int ratio,bool gr=true,bool all=false){
-   attack=clamp(a,0,1);release=clamp(r,0,1);ratioIndex=ix(ratio,all);gainReduction=gr;
+   attack=clamp(a,0,1);release=clamp(r,0,1);ratioIndex=ix(ratio,all);gainReduction=gr;cachedEnv=-1.;cachedReleaseLevel=1e9;
    const double tail=5e6*(1-release);releaseTau=.22e-6*(5e6*release+tail*270000/(tail+270000));
    audio.setControls(input,output,a,r,ratio,gr,all);
  }
@@ -74,21 +80,33 @@ class Solver {
      priorHalfPeak*=std::max(0.,1.-1./(.0005*rate));halfPeak=std::max(absSec,halfPeak*std::max(0.,1.-1./(.0005*rate)));
    }
    env=std::max(halfPeak,priorHalfPeak);
-   double level=20*std::log10(std::max(1e-12,env/levelReferencePeak));
-   double target=gainReduction?cvTarget(ratioIndex,level):0;
-   // Distinct attack and release time laws, with normalized measured RC
-   // residual and the selected peak level during a release transition.
-   if(target>=cvState){peakLevel=level;double tau=std::max(2e-6,((dense.valid()?dense.value(true,ratioIndex,level,attack,release):table3(fit::attackUs,ratioIndex,level,attack,release,5))-10.)*1e-6);
-      double ar=1-std::exp(-1/(rate*tau));cvState+=ar*(target-cvState);audioState+=ar*(target-audioState);
-   }else{
-      const double tau=releaseTau*(dense.valid()?dense.value(false,ratioIndex,peakLevel,attack,release):table3(fit::releaseResidual,ratioIndex,peakLevel,attack,release,21));
-      cvState+=(1-std::exp(-1/(rate*tau)))*(target-cvState);
-      const double sat=1.-(1.-releaseScale)*release;
-      if(target<audioState)audioState+=(1-std::exp(-1/(rate*tau*sat)))*(target-audioState);
-      else audioState=target;
+   // Exact cache of repeated table coordinates: no change to the fitted law.
+   if(env!=cachedEnv){
+      cachedEnv=env;cachedLevel=20*std::log10(std::max(1e-12,env/levelReferencePeak));
+      cachedTarget=gainReduction?cvTarget(ratioIndex,cachedLevel):0.;
+      cachedMappedTarget=mappedTarget(ratioIndex,cachedTarget);
+      double tau=std::max(2e-6,((dense.valid()?dense.value(true,ratioIndex,cachedLevel,attack,release):table3(fit::attackUs,ratioIndex,cachedLevel,attack,release,5))-10.)*1e-6);
+      cachedAttackAlpha=1-std::exp(-1/(rate*tau));
    }
-   double au=clamp(audioState*200,0,1100);int ai=std::min(1099,int(au));double mapped=lerp(fit::audioMap[ratioIndex*1101+ai],fit::audioMap[ratioIndex*1101+ai+1],au-ai);
-   audio.setDriveVoltage(qbias+mapped);
+   double target=cachedTarget;
+   if(target>=cvState){
+      peakLevel=cachedLevel;
+      cvState+=cachedAttackAlpha*(target-cvState);audioState+=cachedAttackAlpha*(cachedMappedTarget-audioState);
+   }else{
+      if(peakLevel!=cachedReleaseLevel){
+        cachedReleaseLevel=peakLevel;
+        const double tau=releaseTau*(dense.valid()?dense.value(false,ratioIndex,peakLevel,attack,release):table3(fit::releaseResidual,ratioIndex,peakLevel,attack,release,21));
+        const double sat=1.-(1.-releaseScale)*release;
+        cachedReleaseAlpha=1-std::exp(-1/(rate*tau));
+        cachedAudioReleaseAlpha=1-std::exp(-1/(rate*tau*sat));
+      }
+      cvState+=cachedReleaseAlpha*(target-cvState);
+      if(cachedMappedTarget<audioState)audioState+=cachedAudioReleaseAlpha*(cachedMappedTarget-audioState);
+      else audioState=cachedMappedTarget;
+   }
+   // Integrate the calibrated physical gate-voltage domain, not the raw
+   // state followed by a nonlinear map. The latter distorted 63% recovery.
+   audio.setDriveVoltage(qbias+audioState);
    double y=audio.process(input);
    return noise?y+noiseSample():y;
  }
@@ -101,7 +119,7 @@ class Solver {
  void enableNoise(bool e){noise=e;}
  double meterVolts()const{return 3900.*9.927236447904545e-5*std::exp(-std::max(0.,cvState)*20);}
  void setFactorAge(int n){audio.setAudioFactorAge(n);}
- void changeRate(double sr){rate=sr;audio.changeRate(sr);noiseAlpha=1-std::exp(-2*3.141592653589793*20000/rate);noiseHighAlpha=1-std::exp(-2*3.141592653589793*20/rate);}
+ void changeRate(double sr){rate=sr;audio.changeRate(sr);noiseAlpha=1-std::exp(-2*3.141592653589793*20000/rate);noiseHighAlpha=1-std::exp(-2*3.141592653589793*20/rate);noiseScale=.775*std::pow(10.,-74.05795/20.)*std::sqrt(rate/40000.);cachedEnv=-1;cachedReleaseLevel=1e9;}
  bool fullGridLoaded()const{return dense.valid();}
  int fails()const{return audio.fails();}
  int fallbacks()const{return audio.fallbacks();}

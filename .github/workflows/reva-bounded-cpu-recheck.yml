@@ -1,10 +1,11 @@
-name: Rev A bounded CPU and convergence recheck
+name: Rev A bounded mapped-gate and convergence revalidation
 on:
   push:
     branches: [1176-reva-reduced-20shard-validation]
     paths:
       - '.github/workflows/reva-bounded-cpu-recheck.yml'
       - '1176-blue-stripe/bounded_reva/audio_reduced_solver.hpp'
+      - '1176-blue-stripe/bounded_reva/reduced_core.hpp'
   workflow_dispatch:
 permissions:
   contents: read
@@ -48,13 +49,14 @@ jobs:
         with:
           name: bounded-windows-cpu
           path: cpu
-  clipped-direct:
+  direct-revalidation:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 100
     strategy:
       fail-fast: false
+      max-parallel: 20
       matrix:
-        shard: [6,18]
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -73,15 +75,22 @@ jobs:
           run-id: 52948467534
           name: split-targets-shard-${{ matrix.shard }}
           path: reference
-      - name: Rebuild and retest direct clipping cases
+      - name: Rebuild and rerun all direct acceptance cases
         env:
           REVA_TIMING_TABLE: ${{ github.workspace }}/fitted/reva_timing.bin
         run: |
           cp fitted/*hpp 1176-blue-stripe/bounded_reva/
           g++ -O3 -std=c++17 -march=native -fno-math-errno 1176-blue-stripe/bounded_reva/reduced_bench.cpp -o bounded_bench
-          python 1176-blue-stripe/bounded_reva/validate_reduced.py --prior reference --out validation --bench ./bounded_bench --shard ${{ matrix.shard }} --pilot
+          python 1176-blue-stripe/bounded_reva/validate_reduced.py --prior reference --out validation --bench ./bounded_bench --shard ${{ matrix.shard }}
+      - name: Repeat factory endpoint test
+        if: matrix.shard == 12
+        env:
+          REVA_TIMING_TABLE: ${{ github.workspace }}/fitted/reva_timing.bin
+        run: |
+          pip install scipy
+          python 1176-blue-stripe/bounded_reva/factory_candidate.py --bench ./bounded_bench --out validation
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: clipping-recheck-${{ matrix.shard }}
+          name: mapped-gate-recheck-${{ matrix.shard }}
           path: validation
