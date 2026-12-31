@@ -1,0 +1,12 @@
+Original regulator bench
+.include models.lib
+.include passives.lib
+.include period_board_models.lib
+.param CAP_ESR_ELEC=1 CAP_ESR_TANT=1
+.include supply_160.inc
+RPL VP 0 750
+RNL VN 0 750
+RRAW VP24 VN24 2400
+.nodeset v(vp)=15 v(vn)=-15 v(vp24)=24 v(vn24)=-24 v(pbase)=23 v(nbase)=-16 v(oa1drv)=-8.5 v(err723)=.12
+.options method=gear reltol=1e-5 abstol=1e-12
+.end
