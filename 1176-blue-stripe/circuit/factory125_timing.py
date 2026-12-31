@@ -54,8 +54,9 @@ def job(j):
     for k in range(11):
         rot=(loR+hiR)/2 if k else .999
         amp=source_normalized(rot)
-        off=run(rot,False,amp,.12);on=run(rot,True,amp,.8)
-        g=20*np.log10(end(off,'blue')/end(on,'blue'))
+        off=run(rot,False,amp,.12);on=run(rot,True,amp,1.601,True)
+        n=int(.1*frequency);h=float(np.mean(on['blue'][1][int(1.5*frequency):int(1.6*frequency)]));base0=float(np.mean(on['blue'][1][int(.5*frequency):int(.6*frequency)]))
+        g=20*np.log10(end(off,'blue')/h) if high==-10 else (high-low)-20*np.log10(h/base0)
         if best is None or abs(g-target)<abs(best[0]-target):best=(float(g),rot,amp)
         if k==0 and g<target-.1:break
         if g>target:hiR=rot
@@ -82,13 +83,17 @@ def job(j):
     final=float(np.mean(env[tailmask]));initial=float(y[1]);cvhigh=float(np.mean(cv[highmask]));cvfinal=float(np.mean(cv[tailmask]));gh=float(np.mean(gate[highmask]));gf=float(np.mean(gate[tailmask]))
     highout=float(np.mean(env[highmask]));baseout=float(np.mean(env[basemask]))
     gr_actual=20*np.log10(end(off,'blue')/highout)
+    off_low=run(rot,False,amp*10**((low-high)/20),.12)
+    low_gr=20*np.log10(end(off_low,'blue')/final)
+    delta_gr=(high-low)-20*np.log10(highout/baseout)
+    match_depth=gr_actual if high==-10 else delta_gr
     def rc_time(data,start,finish):
         diff=finish-start
         if abs(diff)<1e-8:return None
         return crossing(tr,data,start+.6321205588*diff,diff>0)
     def rms(n,mask):return float(np.mean(d[n][1][mask]))
     def dc(n,mask):return float(np.mean(d[n][0][mask]))
-    row=dict(ratio=ratio or 'ALL',attack=attack,release=release,target_gr_db=target,actual_high_gr_db=float(gr_actual),match_error_db=float(gr_actual-target),input_rotation=rot,output_rotation=out,source_high_peak_v=float(amp*10**(high/20)),source_low_peak_v=float(amp*10**(low/20)),frequency_hz=frequency,high_input_dbu=float(dbu(rms('inp',highmask))),low_input_dbu=float(dbu(rms('inp',tailmask))),high_output_dbu=float(dbu(highout)),gr_off_high_output_dbu=float(dbu(end(off,'blue'))),low_output_dbu=float(dbu(final)),pre_step_output_dbu=float(dbu(baseout)),release63_final_ms=None,release63_recovery_ms=None,release63_db_ms=None,release95_recovery_ms=None,cv63_ms=None,gate63_ms=None,attack_cv63_us=None,cv_high=cvhigh,cv_final=cvfinal,gate_high=gh,gate_final=gf,thresh_high=dc('thresh',highmask),thresh_low=dc('thresh',tailmask),qbias_high=dc('qbias',highmask),qbias_low=dc('qbias',tailmask),scin_high_rms=rms('scin',highmask),paout_high_rms=rms('paout',highmask),meter_gate_high=dc('xmeter.gm',highmask),meter_gate_low=dc('xmeter.gm',tailmask),meter_leak_high_na=(cvhigh-dc('xmeter.gm',highmask))/3.9e6*1e9,release_current_high_ua=(cvhigh-dc('xdet.rlw',highmask))/max(.001,5e6*release)*1e6)
+    row=dict(ratio=ratio or 'ALL',attack=attack,release=release,target_gr_db=target,match_definition="absolute high GR" if high==-10 else "gain change relative to pre-step low state",actual_high_gr_db=float(gr_actual),actual_low_gr_db=float(low_gr),actual_gr_delta_db=float(delta_gr),match_error_db=float(match_depth-target),input_rotation=rot,output_rotation=out,source_high_peak_v=float(amp*10**(high/20)),source_low_peak_v=float(amp*10**(low/20)),frequency_hz=frequency,high_input_dbu=float(dbu(rms('inp',highmask))),low_input_dbu=float(dbu(rms('inp',tailmask))),high_output_dbu=float(dbu(highout)),gr_off_high_output_dbu=float(dbu(end(off,'blue'))),low_output_dbu=float(dbu(final)),pre_step_output_dbu=float(dbu(baseout)),release63_final_ms=None,release63_recovery_ms=None,release63_db_ms=None,release95_recovery_ms=None,cv63_ms=None,gate63_ms=None,attack_cv63_us=None,cv_high=cvhigh,cv_final=cvfinal,gate_high=gh,gate_final=gf,thresh_high=dc('thresh',highmask),thresh_low=dc('thresh',tailmask),qbias_high=dc('qbias',highmask),qbias_low=dc('qbias',tailmask),scin_high_rms=rms('scin',highmask),paout_high_rms=rms('paout',highmask),meter_gate_high=dc('xmeter.gm',highmask),meter_gate_low=dc('xmeter.gm',tailmask),meter_leak_high_na=(cvhigh-dc('xmeter.gm',highmask))/3.9e6*1e9,release_current_high_ua=(cvhigh-dc('xdet.rlw',highmask))/max(.001,5e6*release)*1e6)
     vals={'release63_final_ms':crossing(tr,y,.6321205588*final),'release63_recovery_ms':crossing(tr,y,initial+.6321205588*(final-initial)),'release63_db_ms':crossing(tr,20*np.log10(np.maximum(y,1e-20)),20*np.log10(initial)+.6321205588*20*np.log10(final/initial)),'release95_recovery_ms':crossing(tr,y,initial+.95*(final-initial)),'cv63_ms':rc_time(c,cvhigh,cvfinal),'gate63_ms':rc_time(ga,gh,gf)}
     for k,v in vals.items():row[k]=None if v is None else 1000*v
     amask=(t>=.6)&(t<1.6);astart=float(np.mean(cv[basemask]));aend=cvhigh
