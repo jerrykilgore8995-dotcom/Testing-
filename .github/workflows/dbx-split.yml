@@ -2,7 +2,7 @@ name: Split dbx 200 and 208 validation
 on:
   push:
     branches: [lab-dbx200-209-20261231]
-    paths: ['.github/workflows/dbx-split.yml']
+    paths: ['.github/workflows/dbx-split.yml','DBX160VU_Lab/bench_app_200_208.py']
   workflow_dispatch:
 jobs:
   bench:
