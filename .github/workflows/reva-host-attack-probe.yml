@@ -1,0 +1,81 @@
+name: Host-measured 1176 attack half-cycle probe (Windows VST3)
+on:
+  push:
+    branches: [1176-blue-stripe-stage10]
+    paths: ['.github/workflows/reva-host-attack-probe.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  attack:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [2,4]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: 1176-Blue-Stripe-experimental-Windows-x64
+          path: tested-plugin
+          run-id: 52858755117
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install pedalboard==0.9.26 numpy
+      - name: 3 kHz positive and negative half-cycle response
+        shell: pwsh
+        env:
+          OSFACTOR: ${{ matrix.os }}
+        run: |
+          @'
+          import csv, os, pathlib
+          import numpy as np
+          from pedalboard import load_plugin
+          osfactor=int(os.environ['OSFACTOR']); fs=44100; f=3000; start=44100; stop=start+round(.185*fs)
+          path=next(p for p in pathlib.Path('tested-plugin').rglob('*.vst3') if p.is_file())
+          t=np.arange(stop+round(.5*fs))/fs
+          x=(np.sin(2*np.pi*f*t)*10**((np.where((t>=1)&(t<1.185),8,-5)-22)/20)).astype(np.float32)
+          def render(ap,rp,inputrot,enabled):
+              p=load_plugin(str(path.resolve()))
+              for k,v in [('input',inputrot),('output',.025),('attack',(ap-1)/6),('release',(rp-1)/6),('ratio',1),('gain_reduction',int(enabled)),('oversampling',int(osfactor==4))]:
+                  a=[q for name,q in p.parameters.items() if name==k or name.startswith(k+'_')]
+                  assert len(a)==1,(k,list(p.parameters))
+                  a[0].raw_value=v
+                  assert abs(a[0].raw_value-v)<.002,(k,a[0].raw_value,v)
+              y=np.asarray(p.process(x,fs,buffer_size=512,reset=True)).reshape(-1)
+              assert len(y)==len(x) and np.isfinite(y).all()
+              assert p.reported_latency_samples==(80 if osfactor==2 else 120)
+              return y
+          # Per half-cycle absolute peak, using actual sampled waveform; compare GR-on
+          # and GR-off at the same source amplitude/controls, normalized by low-state gain.
+          # This is not a CV time constant and can include phase shift/filter ringing.
+          def peaks(y):
+              return np.array([np.max(np.abs(y[start+round(i*fs/(2*f)):start+round((i+1)*fs/(2*f))])) for i in range(60)])
+          def db(x):return 20*np.log10(np.maximum(x,1e-12))
+          out=pathlib.Path('attack-results');out.mkdir(exist_ok=True)
+          rows=[]
+          for ap,rp in [(5,5),(7,7)]:
+              best=None
+              for i in [.35,.4,.43125,.45,.5,.55,.6,.65,.7]:
+                  y=render(ap,rp,i,True)
+                  b=np.sqrt(np.mean(y[start-4410:start]**2)); a=np.sqrt(np.mean(y[stop+44:stop+176]**2))
+                  d=db(b/a)
+                  if best is None or abs(d-8.8)<best[0]:best=(abs(d-8.8),i,d,y)
+              err,i,depth,y=best; dry=render(ap,rp,i,False)
+              low_on=np.sqrt(np.mean(y[start-4410:start]**2));low_off=np.sqrt(np.mean(dry[start-4410:start]**2))
+              loss=-db(peaks(y)/np.maximum(peaks(dry),1e-12)/(low_on/low_off))
+              print('ATTACK',osfactor,ap,rp,i,depth,','.join(f'{v:.3f}' for v in loss[:12]),flush=True)
+              for k,v in enumerate(loss): rows.append([osfactor,ap,rp,i,float(depth),k+1,(k+.5)*1e6/(2*f),float(v)])
+              np.savetxt(out/f'wave-{osfactor}-{ap}-{rp}.csv',np.column_stack([1e6*(t[start-100:start+1000]-1),y[start-100:start+1000],dry[start-100:start+1000]]),delimiter=',',header='us_from_step,on,gr_off',comments='')
+          with (out/f'halfcycle-{osfactor}.csv').open('w',newline='') as h:
+              wr=csv.writer(h);wr.writerow(['os','attack','release','input_fraction','measured_recovery_depth_db','half_cycle','center_us','attenuation_db_rel_low_state']);wr.writerows(rows)
+          '@ | Set-Content -Encoding utf8 test_attack.py
+          python test_attack.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-attack-${{ matrix.os }}x
+          path: attack-results
+          if-no-files-found: error
