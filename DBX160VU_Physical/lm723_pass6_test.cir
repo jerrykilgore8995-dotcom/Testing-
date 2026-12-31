@@ -1,0 +1,13 @@
+Full LM723 reference on independent supply
+.include lm723_pass6.lib
+VCC VP 0 24
+VC VC 0 24
+XREG VP VC 0 REF P N COMP OUT OUT OUT LM723_P6
+R1 REF P 10k
+R2 P 0 10k
+R3 OUT N 1k
+R4 OUT 0 10k
+C1 COMP N 100p
+.nodeset v(ref)=7.15 v(xreg.b5)=7.8 v(xreg.c21)=6.05 v(xreg.c22)=6.5 v(xreg.mid)=6.8 v(xreg.b21)=1.15 v(xreg.b24)=.66 v(xreg.b23)=.5
+.options reltol=1e-5 abstol=1e-13
+.end
