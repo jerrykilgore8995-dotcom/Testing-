@@ -1,0 +1,192 @@
+name: 1176 VST3 digitized Rev D waveform, matched burst GR
+on:
+  push:
+    branches: [1176-blue-stripe-stage10]
+    paths: ['.github/workflows/reva-host-digitized-gr.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  match:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        case:
+          - '4,28.5,19.378'
+          - '8,28.5,22.253'
+          - '12,28.5,23.429'
+          - '20,28.5,25.119'
+          - '0,28.5,22.77'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: 1176-Blue-Stripe-experimental-Windows-x64
+          path: tested-plugin
+          run-id: 52858755117
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install pedalboard==0.9.26 numpy
+      - name: Match burst GR and post-step recovery depth independently
+        shell: pwsh
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          @'
+          import csv, math, os, pathlib, json
+          import numpy as np
+          from pedalboard import load_plugin
+          ratio, nominal_step, target=map(float,os.environ['CASE'].split(','))
+          ratio=int(ratio); key=f'{ratio}-{target:g}'; fs=44100; lead=44100; burst=6174; off=1140
+          out=pathlib.Path('host-results');out.mkdir(exist_ok=True)
+          path=next(p for p in pathlib.Path('tested-plugin').rglob('*.vst3') if p.is_file())
+          # Coherent LS fundamental amplitude at exactly one millisecond resolution.
+          def envelope(y):
+              nms=int(len(y)*1000/fs); e=np.empty(nms); res=np.empty(nms)
+              for j in range(nms):
+                  a,b=round(j*fs/1000),round((j+1)*fs/1000)
+                  phase=2*np.pi*1000*np.arange(a,b)/fs
+                  X=np.column_stack([np.cos(phase),np.sin(phase),np.ones(b-a)])
+                  c=np.linalg.lstsq(X,y[a:b],rcond=None)[0]
+                  e[j]=np.hypot(*c[:2])
+                  res[j]=np.sqrt(np.mean((y[a:b]-X@c)**2))
+              return e,res
+          def render(high,step,inp,full,osfactor=2,gr=True):
+              p=load_plugin(str(path.resolve()))
+              for k,v in [('input',inp),('output',.025),('attack',1),('release',1),('ratio',{20:0,12:.25,8:.5,4:.75,0:1}[ratio]),('gain_reduction',int(gr)),('oversampling',int(osfactor==4))]:
+                  a=[q for name,q in p.parameters.items() if name==k or name.startswith(k+'_')]
+                  assert len(a)==1,(k,list(p.parameters))
+                  a[0].raw_value=v
+                  assert abs(a[0].raw_value-v)<.002,(k,a[0].raw_value,v)
+              tail=2.5 if full else .012
+              t=np.arange(lead+burst+round(tail*fs))/fs
+              isn=np.zeros(len(t),dtype=bool);isn[lead:lead+burst]=True
+              x=(np.sin(2*np.pi*1000*t)*10**((np.where(isn,high,high-step)-22)/20)).astype(np.float32)
+              y=np.asarray(p.process(x,fs,buffer_size=512,reset=True)).reshape(-1)
+              assert len(y)==len(x) and np.isfinite(y).all()
+              assert p.reported_latency_samples==(80 if osfactor==2 else 120)
+              e,res=envelope(y)
+              base=e[900:1000].mean(); plateau=e[1120:1140].mean(); initial=e[1141:1144].mean(); first=e[1140]
+              if min(base,plateau,initial,first)<=1e-12: raise ValueError('nonpositive envelope')
+              db=lambda a,b:20*np.log10(a/b)
+              # Actual change in system gain high vs pre-burst, not meter indication or late residual.
+              vals={'high_dbu':high,'low_dbu':high-step,'step_db':step,'input_fraction':inp,
+                    'burst_gr_db':step-db(plateau,base),
+                    'first_bin_recovery_depth_db':db(base,first),'recovery_depth_db':db(base,initial),
+                    'base_amp':base,'plateau_amp':plateau,'initial_amp':initial,
+                    'baseline_residual_db':db(max(np.mean(res[900:1000]),1e-20),base),
+                    'early_residual_db':db(max(np.mean(res[1141:1144]),1e-20),initial)}
+              return vals,e,res,y
+          cache={}; pilots=[]
+          def evaluate(high,step,inp):
+              inp=float(np.clip(inp,.02,.999))
+              k=(float(high),float(step),round(inp,7))
+              if k not in cache:
+                  vals,*_=render(*k,False)
+                  cache[k]=vals;pilots.append(vals)
+              return cache[k]
+          def acceptable(v,metric):
+              # Do not use a disappearing/noise-dominated pilot tone as a false depth match.
+              return v['base_amp']>1e-5 and v['baseline_residual_db']<-18 and (metric=='burst_gr_db' or (v['initial_amp']>1e-6 and v['early_residual_db']<-8))
+          def search_at(high,step,metric,seed=None):
+              grid=[.1,.2,.3,.4,.48,.55,.6,.65,.7,.75,.8,.85,.9,.95,.999]
+              if seed is not None: grid=[seed,max(.02,seed-.06),min(.999,seed+.06)]+grid
+              done=[]
+              for i in grid:
+                  v=evaluate(high,step,i)
+                  if acceptable(v,metric):
+                      done.append(v)
+                      if abs(v[metric]-target)<=.05:return v
+              if not done:return None
+              for it in range(11):
+                  best=min(done,key=lambda v:abs(v[metric]-target))
+                  if abs(best[metric]-target)<=.05:return best
+                  pts=sorted({v['input_fraction']:v for v in done}.values(),key=lambda v:v['input_fraction'])
+                  brackets=[(a,b) for a,b in zip(pts,pts[1:]) if (a[metric]-target)*(b[metric]-target)<0]
+                  if brackets:
+                      a,b=min(brackets,key=lambda z:min(abs(z[0][metric]-target),abs(z[1][metric]-target)))
+                      # bracketed interpolation with bounded step
+                      mid=a['input_fraction']+(b['input_fraction']-a['input_fraction'])*np.clip((target-a[metric])/(b[metric]-a[metric]),.15,.85)
+                  else:
+                      delta=.025*.55**(it//2); mid=float(np.clip(best['input_fraction']+(-1 if it%2==0 else 1)*delta,.02,.999))
+                  v=evaluate(high,step,mid)
+                  if acceptable(v,metric): done.append(v)
+              return min(done,key=lambda v:abs(v[metric]-target))
+          def cross(e,start,threshold,rise):
+              for j in range(start,len(e)-2):
+                  if np.all(e[j:j+3]>=threshold if rise else e[j:j+3]<=threshold):return j-start+.5
+              return None
+          def measure(mode,v,metric):
+              if v is None:return
+              for osfactor in [2,4]:
+                  # Independently calibrate at 4x if its actual depth differs beyond tolerance.
+                  vals,e,r,y=render(v['high_dbu'],v['step_db'],v['input_fraction'],True,osfactor)
+                  valid=bool(acceptable(vals,metric) and abs(vals[metric]-target)<=.1)
+                  base,initial=vals['base_amp'],vals['initial_amp']
+                  final=e[-100:].mean(); first=e[off]
+                  d=vals['burst_gr_db']
+                  # At the end of the high burst the matched GR defines the corresponding
+                  # uncompressed low-level amplitude. This includes recovery before 1ms.
+                  start_gr_amp=base*10**(-d/20)
+                  pk=e[1000:1010].max(); plateau=vals['plateau_amp']
+                  # Attack: output gain relative to the preburst low-state gain.
+                  # 63%-of-dB change (1ms bins) is not a microsecond measurement.
+                  pre_high_equivalent=base*10**(vals['step_db']/20)
+                  attack_thr=pre_high_equivalent*10**(-.6321205588*d/20)
+                  vals.update({'mode':mode,'ratio':ratio,'os':osfactor,'target_db':target,'metric':metric,
+                      'matched':valid,'error_db':vals[metric]-target,
+                      'attack63_db_envelope_ms':cross(e[:off],1000,attack_thr,False),
+                      'release63_burst_gr_excursion_ms':cross(e,off,start_gr_amp+.6321205588*(base-start_gr_amp),True),
+                      'release63_early_excursion_ms':cross(e,off,initial+.6321205588*(base-initial),True),
+                      'release63_first_bin_excursion_ms':cross(e,off,first+.6321205588*(base-first),True),
+                      'release63_db_from_burst_ms':cross(e,off,base*10**(-(1-.6321205588)*d/20),True),
+                      'release95_early_excursion_ms':cross(e,off,initial+.95*(base-initial),True),
+                      'release99_early_excursion_ms':cross(e,off,initial+.99*(base-initial),True)})
+                  print('RESULT '+json.dumps(vals),flush=True)
+                  results.append(vals)
+                  np.savetxt(out/f'{key}-{mode}-{osfactor}x-envelope.csv',np.column_stack([np.arange(len(e))+.5-1000,e,r]),delimiter=',',header='ms_from_burst_start,fundamental,residual_rms',comments='')
+          results=[]
+          # Same waveform and nominal +8dBu high source used in the preceding comparison.
+          primary=search_at(8,nominal_step,'burst_gr_db')
+          print('BURST BEST '+json.dumps(primary),flush=True)
+          measure('burst-gr-fixed-step',primary,'burst_gr_db')
+          # Also calibrate the independently estimated early recovery depth used by the
+          # previous report. If fixed step cannot attain target, change low probe level only.
+          if False: # independent early-depth sweep uses the original graph target in the other workflow
+              metric='recovery_depth_db'
+              rec=search_at(8,nominal_step,metric)
+              print('RECOVERY FIXED BEST '+json.dumps(rec),flush=True)
+              if rec is not None and abs(rec[metric]-target)<=.1:
+                  measure('recovery-depth-fixed-step',rec,metric)
+              else:
+                  best=rec
+                  # Fixed high level and duration. Test minimum changes in probe step first.
+                  # Find the closest attainable early-recovery depth; preserve exact input
+                  # step if possible. 140ms high interval and both controls remain fixed.
+                  for delta in [2,-2,4,-4,6,-6,8,-8,12,-12]:
+                      step=nominal_step+delta
+                      if step<12 or step>42:continue
+                      seed=best['input_fraction'] if best else None
+                      cand=search_at(8,step,metric,seed)
+                      print('RECOVERY STEP BEST '+json.dumps(cand),flush=True)
+                      if cand is not None and (best is None or abs(cand[metric]-target)<abs(best[metric]-target)):best=cand
+                      if best is not None and abs(best[metric]-target)<=.1:break
+                  mode='recovery-depth-adjusted-step' if best and best['step_db']!=nominal_step else 'recovery-depth-fixed-step'
+                  measure(mode,best,metric)
+          with (out/f'{key}-pilots.csv').open('w',newline='') as h:
+              wr=csv.DictWriter(h,fieldnames=list(pilots[0]));wr.writeheader();wr.writerows(pilots)
+          with (out/f'{key}-results.csv').open('w',newline='') as h:
+              wr=csv.DictWriter(h,fieldnames=list(results[0]));wr.writeheader();wr.writerows(results)
+          print('PILOT_COUNT',len(pilots),flush=True)
+          '@ | Set-Content -Encoding utf8 exact_gr.py
+          python exact_gr.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: digitized-gr-${{ strategy.job-index }}
+          path: host-results/
+          if-no-files-found: error
