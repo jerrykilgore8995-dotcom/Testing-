@@ -1,0 +1,50 @@
+[
+  {
+    "attack": 0,
+    "release": 0,
+    "spice_release63_final_ms": 544.4999999999998,
+    "native_release63_final_ms": 543.4999999999999,
+    "spice_release63_recovery_ms": 811.5000000000001,
+    "native_release63_recovery_ms": 813.4999999999999,
+    "error_pct": -0.18365472910925051,
+    "native_high_output_dbu": 0.01767559609100172,
+    "native_low_output_dbu": -8.74281252737336,
+    "failures": 0
+  },
+  {
+    "attack": 0,
+    "release": 1,
+    "spice_release63_final_ms": 3157.5,
+    "native_release63_final_ms": 3154.5,
+    "spice_release63_recovery_ms": 4030.5,
+    "native_release63_recovery_ms": 4028.499999999999,
+    "error_pct": -0.09501187648456311,
+    "native_high_output_dbu": -0.043239988009203985,
+    "native_low_output_dbu": -8.667671910167629,
+    "failures": 0
+  },
+  {
+    "attack": 1,
+    "release": 0,
+    "spice_release63_final_ms": 541.5000000000001,
+    "native_release63_final_ms": 543.4999999999999,
+    "spice_release63_recovery_ms": 809.4999999999999,
+    "native_release63_recovery_ms": 808.5,
+    "error_pct": 0.36934441366569537,
+    "native_high_output_dbu": 0.028157388063647176,
+    "native_low_output_dbu": -8.766631387199777,
+    "failures": 0
+  },
+  {
+    "attack": 1,
+    "release": 1,
+    "spice_release63_final_ms": 3160.5000000000005,
+    "native_release63_final_ms": 3158.4999999999995,
+    "spice_release63_recovery_ms": 4032.5000000000005,
+    "native_release63_recovery_ms": 4029.5000000000005,
+    "error_pct": -0.06328112640408001,
+    "native_high_output_dbu": -0.051495338732460025,
+    "native_low_output_dbu": -8.667695699606234,
+    "failures": 0
+  }
+]
