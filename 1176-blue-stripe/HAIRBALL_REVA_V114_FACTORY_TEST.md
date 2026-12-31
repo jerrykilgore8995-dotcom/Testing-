@@ -15,3 +15,17 @@ Schematic source: Hairball FET_RACK_A_v1.14 dated 2017-11-14 (schematic with lab
 ## Procedure
 Official [UREI LN service procedure section 14](https://thehistoryofrecording.com/Manuals/UREI/Urei%201176LN%2001.pdf#page=36), applied as a comparative benchmark to Hairball Rev A rather than asserted historical Rev A procedure. Qbias 0dBu 1kHz drop +11 to +10dBu. 20:1, 2kHz -10dBu loaded input, +10 dBu no GR, adjust input to 10dB electrical gain reduction. Drop to -30dBu and measure 63% of final output amplitude, with peak reference setup and explicitly recorded high-tone hold length. Fast release minimum 50ms; slow maximum 1.1s. Attack test same generator amplitude with 20kHz 1ms gate, 1.5s rest, peak leading-edge to minimum output peak; reference-amplitude agreement also logged. Fast <20us, slow >800us. A result not matching reference depth or amplitude is not a pass even if its time falls within the limit. 
 Source code: circuit/hairball_revA_circuit.py, hairball_revA_factory_test.py, hairball_revA_meter_noise.py, hairball_revA_loaded_recheck.py. No production plugin build is warranted from SPICE test alone.
+
+## Local measured results (full relay-loaded variant)
+Both endpoints at 20:1, 2 kHz, 600-ohm load, attack fastest for release, 1-second high-state hold. Q-bias reference +10.999675 dBu, after adjustment +10.006665 dBu (0.993010 dB drop); actual input -0.01059 dBu, 1kHz.
+
+| Release | Measured high input | Measured low input | GR | 63% final output | CV 63% | Q1 gate 63% |
+|---|---:|---:|---:|---:|---:|---:|
+| Fast | −10.01756 dBu | −30.03845 dBu | 10.01716 dB | 77.75 ms | 51.25 ms | 200.75 ms |
+| Slow | −10.02046 dBu | −30.03858 dBu | 10.02542 dB | 1240.75 ms | 1299.25 ms | 1747.25 ms |
+
+Fast meets the service minimum (50ms, not a requirement to equal exactly 50ms). Slow exceeds the 1100ms ceiling by 12.80%. CV/gate results are signed DC-node recovery estimates from the cycle trace, not the factory output-amplitude metric. Initial no-relay diagnostic was 77.75 / 1245.75ms, so the relay and meter trim did not explain the residual release discrepancy.
+
+1ms 20kHz burst, same source amplitude as 2kHz 10dB GR setup at fastest release. Actual loaded late burst input −9.86dBu at both attack settings, output reference peak 1.096V. Raw peak-to-smallest peak timings 732.0us (fast), 975.0us (slow). First later peak at/below reference: 32.0us (fast), 775.0us (slow). Smallest peak vs calibrated reference −1.04dB (fast) / −0.25dB (slow). Fast has a very quick first reduction but its full peak-minimum criterion fails; slow meets the literal >800us raw-min timing criterion, but reference amplitude agreement has a residual and first reference crossing is below 800us. This is not an unconditional service-procedure pass. Burst actual sampling max step 0.134us; peaks and exact waveforms derived from native SPICE data. A prior numerical PWL endpoint convergence problem was fixed by using an exact 1ms stop and no duplicate end knot, not by changing an electrical component. 
+Bias-point 20Hz–20kHz integrated output noise 102.66uVrms (−77.56dBu) at the Q-bias setup (not a calibrated noise-floor test with factory threshold).
+No production VST3 qualification or hardware-accuracy percentage is implied. Raw per-condition JSON results are under `results/hairball_revA_loaded/`. 
