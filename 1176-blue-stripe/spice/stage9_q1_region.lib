@@ -1,2 +1,8 @@
 * diagnostic native level1 device-only fit
 .model FET_5457_NATIVE_REGION NJF(LEVEL=1 CGS=4.6p CGD=4p PB=.5 IS=181f N=1 FC=.5 VTO=-1.2590221821 BETA=0.0005138674991 LAMBDA=0.0151807278311 B=1 RD=1 RS=1)
+
+* Factory 125–216 selected DF60214Q service-equivalent Q1/Q11 candidate.
+* Junction CGS/CGD/PB/IS from InterFET CTC-023 2N5457 card (p.11).
+* At VDS~0, VGS~-2V, measured Ciss=5.84pF; at 15V/0V, 5.22pF.
+* Selected VTO remains within the 2N5457 specification; no timing fitting.
+.model FET_5457_125_SELECTED NJF(LEVEL=1 CGS=3.58p CGD=3.58p PB=3.99 IS=95.6f N=1 FC=.5 VTO=-2.0 BETA=0.0005138674991 LAMBDA=0.0151807278311 B=1 RD=1 RS=1)
