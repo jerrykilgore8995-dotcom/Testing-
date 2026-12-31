@@ -8,12 +8,16 @@ from ngspice_runner import Spice
 from scipy.optimize import brentq
 import numpy as np
 os.chdir(SP)
-board=sys.argv[1] if len(sys.argv)>1 else 'original'
+board=sys.argv[1] if len(sys.argv)>1 else 'factory_125'
 ratio=int(sys.argv[2]) if len(sys.argv)>2 else 4
 physical=('physical' in sys.argv[3:]); runtime=('runtime' in sys.argv[3:])
 r=json.loads((P/'results'/f'stage9_full_exact_{ratio}.json').read_text())
+if board=='factory_125':
+    cal=json.loads((P/'results'/'factory125_qbias.json').read_text())
+    r.update(rotation=cal['input_rotation'],output_rotation=cal['output_rotation'])
+components='esr' if 'esr' in sys.argv[3:] else True
 def source(b,dbu=-100,gr=True):
-    n=netlist(ratio=ratio,rotation=r['rotation'],output=r['output_rotation'],bias=b,dbu=dbu,gr=gr,attack=1,release=0,components=True,psu=physical,native_magnetic=True,fet_profile='onsemi_region',ratio_board=board)
+    n=netlist(ratio=ratio,rotation=r['rotation'],output=r['output_rotation'],bias=b,dbu=dbu,gr=gr,attack=1,release=0,components=components,psu=physical,native_magnetic=True,fet_profile='onsemi_region',ratio_board=board)
     if runtime and gr:
         contacts=[]
         for k in (4,8,12,20):
@@ -23,7 +27,7 @@ def source(b,dbu=-100,gr=True):
 s=Spice();bench=SP/'stage10_native_ref.cir'
 def gain(b):
     bench.write_text(source(b,gr=False));s.source(bench);s.cmd('ac lin 1 1000 1000');return 20*np.log10(abs(s.vec('v(blue)')[0]))
-bias=json.loads((P/'results'/'reva_qbias.json').read_text())['bias']
+bias=json.loads((P/'results'/('factory125_qbias.json' if board=='factory_125' else 'reva_qbias.json')).read_text())['bias']
 bench.write_text(source(bias));s.source(bench);s.cmd('op')
 def lines(t):return [re.sub(r'\s+',' ',x.strip()) for x in re.sub(r'\n\s*\+\s*',' ',t).splitlines() if x.strip() and not x.lstrip().startswith('*')]
 def num(s):
@@ -126,10 +130,11 @@ for b in branch:
     except ValueError:x.append(0)
 def ar(a):return '{'+','.join(f'{v:.17g}' if isinstance(v,(int,float,np.float64)) else str(v) for v in a)+'}'
 header=P/'realtime'/'netlist_generated.hpp'
-header.write_text('// stage 10 generated from '+board+' ratio '+str(ratio)+(' physical rails' if physical else ' nominal rails')+'\n'+f'constexpr bool runtimeControls={str(runtime).lower()}; constexpr double initialInput={r["rotation"]:.17g},initialOutput={r["output_rotation"]:.17g}; constexpr int initialRatio={ratio}; constexpr int N={N}; constexpr int Nnode={len(nodes)}; constexpr int outNode={nodes["BLUE"]}; constexpr int cvNode={nodes["CV"]}; constexpr int inputBranch={len(nodes)+branch["VIN"]};\n'+
+header.write_text('// stage 10 generated from '+board+' passive='+str(components)+' ratio '+str(ratio)+(' physical rails' if physical else ' nominal rails')+'\n'+f'constexpr bool runtimeControls={str(runtime).lower()}; constexpr double initialInput={r["rotation"]:.17g},initialOutput={r["output_rotation"]:.17g}; constexpr int initialRatio={ratio}; constexpr int N={N}; constexpr int Nnode={len(nodes)}; constexpr int outNode={nodes["BLUE"]}; constexpr int cvNode={nodes["CV"]}; constexpr int inputBranch={len(nodes)+branch["VIN"]};\n'+
     'static const double dcInitial[N]='+ar(x)+';\nstatic const char* names[N]={'+','.join('"'+n+'"' for n in [*nodes,*branch])+'};\nstatic const double curve[][2]={'+','.join(ar(v) for v in pwl)+'};\n'+
     'static constexpr Device devices[]={\n'+',\n'.join('{Kind::'+k+','+ar([ix(a) for a in ns])+','+ar(v)+'}' for k,ns,v,name in dev)+'\n};\n')
 print('export',N,'unknowns',len(dev),'devices',len(pwl),'PWL points','bias',bias)
+if 'no-reference' in sys.argv[3:]:sys.exit(0)
 # Native SPICE steady reference for matching fixed controls.
 bench.write_text(source(bias,-18));s.source(bench);s.cmd('tran 2u .2 0 2u')
 t=s.vec('time');v=s.vec('v(blue)');c=s.vec('v(cv)');np.savetxt(P/'results'/('stage10_native_spice_physical_r'+str(ratio)+('_runtime' if runtime else '')+'.csv' if physical else 'stage10_native_spice_nominal_r'+str(ratio)+'.csv'),np.column_stack([t[::10],v[::10],c[::10]]),delimiter=',',header='time_s,output_V,cv_V',comments='')
