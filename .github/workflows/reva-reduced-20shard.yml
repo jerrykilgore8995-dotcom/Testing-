@@ -1,0 +1,42 @@
+name: Rev A original reference - 20 measurement shards
+on:
+  push:
+    branches: [1176-reva-reduced-20shard-validation]
+    paths:
+      - '1176-blue-stripe/reduced_reva/**'
+      - '.github/workflows/reva-reduced-20shard.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Dependencies
+        run: |
+          pip install numpy scipy
+          if [ "${{ matrix.shard }}" = "0" ]; then sudo apt-get update -qq && sudo apt-get install -y libngspice0; fi
+      - name: Compile independent original circuit instrument
+        run: g++ -O3 -std=c++17 -march=native -fno-math-errno 1176-blue-stripe/reduced_reva/reference_bench.cpp -o reva_reference_bench
+      - name: Direct timing and audio anchors, independent holdouts, predicted grid
+        run: |
+          python 1176-blue-stripe/reduced_reva/shard_measure.py --shard ${{ matrix.shard }} --bench ./reva_reference_bench --output shard-${{ matrix.shard }}
+      - name: Advanced physical loading, noise and PSU reference
+        if: matrix.shard == 0
+        run: python 1176-blue-stripe/reduced_reva/physical_reference.py --output shard-0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reva-reference-shard-${{ matrix.shard }}
+          path: shard-${{ matrix.shard }}
+          if-no-files-found: error
