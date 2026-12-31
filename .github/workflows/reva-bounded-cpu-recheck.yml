@@ -1,0 +1,87 @@
+name: Rev A bounded CPU and convergence recheck
+on:
+  push:
+    branches: [1176-reva-reduced-20shard-validation]
+    paths:
+      - '.github/workflows/reva-bounded-cpu-recheck.yml'
+      - '1176-blue-stripe/bounded_reva/audio_reduced_solver.hpp'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  cpu:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/download-artifact@v4
+        with:
+          name: bounded-fitted-tables
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 52952217116
+          path: fitted
+      - name: Compile native Windows x64 DSP benchmark
+        shell: pwsh
+        run: |
+          Copy-Item fitted\*.hpp 1176-blue-stripe\bounded_reva\
+          cl /nologo /std:c++17 /O2 /fp:precise /arch:AVX2 /bigobj /EHsc 1176-blue-stripe\bounded_reva\reduced_performance.cpp /Fe:bounded_performance.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Real-time test all ratios, both rates, noise on
+        shell: pwsh
+        run: |
+          $env:REVA_TIMING_TABLE=(Resolve-Path fitted\reva_timing.bin).Path
+          New-Item -ItemType Directory -Force cpu | Out-Null
+          foreach ($ratio in 4,8,12,20,0) {
+            foreach ($os in 2,4) {
+              foreach ($freq in 100,2000,10000) {
+                foreach ($level in -10,10,20) {
+                  & .\bounded_performance.exe $os $ratio 96 2 $freq 1 $level 12 1 | Tee-Object -FilePath cpu\performance.jsonl -Append
+                }
+              }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bounded-windows-cpu
+          path: cpu
+  clipped-direct:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [6,18]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52952217116
+          name: bounded-fitted-tables
+          path: fitted
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52948467534
+          name: split-targets-shard-${{ matrix.shard }}
+          path: reference
+      - name: Rebuild and retest direct clipping cases
+        env:
+          REVA_TIMING_TABLE: ${{ github.workspace }}/fitted/reva_timing.bin
+        run: |
+          cp fitted/*hpp 1176-blue-stripe/bounded_reva/
+          g++ -O3 -std=c++17 -march=native -fno-math-errno 1176-blue-stripe/bounded_reva/reduced_bench.cpp -o bounded_bench
+          python 1176-blue-stripe/bounded_reva/validate_reduced.py --prior reference --out validation --bench ./bounded_bench --shard ${{ matrix.shard }} --pilot
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clipping-recheck-${{ matrix.shard }}
+          path: validation

@@ -3,8 +3,7 @@ on:
   push:
     branches: [1176-reva-reduced-20shard-validation]
     paths:
-      - '1176-blue-stripe/bounded_reva/**'
-      - '.github/workflows/reva-bounded-core-validation.yml'
+      - '1176-blue-stripe/bounded_reva/validation-trigger.json'
   workflow_dispatch:
 permissions:
   contents: read

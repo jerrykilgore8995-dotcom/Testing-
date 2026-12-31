@@ -446,7 +446,7 @@ class AudioSolver {
      // Newton voltage-step limiting to avoid exponential overflow; no audio clipping.
      if(maxv>.15)limitAll(step,std::make_index_sequence<ND>{});
      for(int i=1;i<N;++i)x[i]+=step*delta[i];
-     if(robust?maxv<5e-7:(maxv<7e-4||(step==1&&okAll(std::make_index_sequence<ND>{})))){correctAll(step,std::make_index_sequence<ND>{});++age;return true;}
+     if((robust&&dc)?maxv<5e-7:(maxv<7e-4||(step==1&&okAll(std::make_index_sequence<ND>{})))){correctAll(step,std::make_index_sequence<ND>{});++age;return true;}
    }
    return false;
  }
@@ -530,7 +530,7 @@ class AudioSolver {
    auto prev=x;for(int i=1;i<N;++i)x[i]+=k*(x[i]-last[i])-(last[i]-last2[i]);
    if(!solve(input,6)){
      ++retries;x=prev;age=0;
-     if(!solve(input,10,true)){x=prev;age=0;++failures;last2=last;last=x;return x[outNode];}
+     if(!solve(input,20,true)){x=prev;age=0;++failures;last2=last;last=x;return x[outNode];}
    }
    last2=last;last=prev;commit();return x[outNode];
  }

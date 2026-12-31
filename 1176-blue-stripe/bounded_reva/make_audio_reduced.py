@@ -58,8 +58,9 @@ start=h.index('   if(!solve(input,20)){',h.index(' double process(double input)'
 end=h.index('   last2=last;last=prev;commit();return x[outNode];',start)
 h=h[:start]+'''   if(!solve(input,6)){
      ++retries;x=prev;age=0;
-     if(!solve(input,10,true)){x=prev;age=0;++failures;last2=last;last=x;return x[outNode];}
+     if(!solve(input,20,true)){x=prev;age=0;++failures;last2=last;last=x;return x[outNode];}
    }
 '''+h[end:]
+h=h.replace('if(robust?maxv<5e-7:', 'if((robust&&dc)?maxv<5e-7:')
 (O/'audio_reduced_solver.hpp').write_text(h)
 print('Reduced from 158 unknowns, 226 devices to',N,'unknowns,',len(ds),'devices.')
