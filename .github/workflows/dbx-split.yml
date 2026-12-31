@@ -1,0 +1,37 @@
+name: Split dbx 200 and 208 validation
+on:
+  push:
+    branches: [lab-dbx200-209-20261231]
+    paths: ['.github/workflows/dbx-split.yml']
+  workflow_dispatch:
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [vca,rms]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y ngspice python3-numpy python3-scipy
+      - name: Run independent component measurement
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('DBX160VU_Lab/bench_app_200_208.py').read_text()
+          part='${{ matrix.part }}'
+          if part=='vca':
+              s=s.split('def d208(')[0]
+          else:
+              s=s.split('def d200(')[0]+ 'def d208('+s.split('def d208(')[1].split('# Candidate R13')[0]
+          Path('split_bench.py').write_text(s)
+          PY
+          python3 -u split_bench.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dbx-${{ matrix.part }}-raw
+          path: audit200/*.log
