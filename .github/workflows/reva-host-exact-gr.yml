@@ -126,7 +126,7 @@ jobs:
               for osfactor in [2,4]:
                   # Independently calibrate at 4x if its actual depth differs beyond tolerance.
                   vals,e,r,y=render(v['high_dbu'],v['step_db'],v['input_fraction'],True,osfactor)
-                  valid=acceptable(vals,metric) and abs(vals[metric]-target)<=.1
+                  valid=bool(acceptable(vals,metric) and abs(vals[metric]-target)<=.1)
                   base,initial=vals['base_amp'],vals['initial_amp']
                   final=e[-100:].mean(); first=e[off]
                   d=vals['burst_gr_db']
