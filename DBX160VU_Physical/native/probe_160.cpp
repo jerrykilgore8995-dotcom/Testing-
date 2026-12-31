@@ -15,6 +15,6 @@ int main(int argc,char**argv){
         double y=s.step(u,1.228,4,0);if(!std::isfinite(y))return 3;energy+=y*y;
     }
     auto t2=std::chrono::steady_clock::now();
-    std::cout<<"Samples "<<n<<" failures "<<s.failures()<<" subdivisions "<<s.refinedSamples()<<" RMS "<<std::sqrt(energy/n)<<" prepare_s "<<std::chrono::duration<double>(t1-t0).count()<<" runtime_s "<<std::chrono::duration<double>(t2-t1).count()<<"\n";
+    std::cout<<"Samples "<<n<<" failures "<<s.failures()<<" dynamic pivots "<<s.fallbackCount()<<" subdivisions "<<s.refinedSamples()<<" RMS "<<std::sqrt(energy/n)<<" prepare_s "<<std::chrono::duration<double>(t1-t0).count()<<" runtime_s "<<std::chrono::duration<double>(t2-t1).count()<<"\n";
     return s.failures()?1:0;
 }
