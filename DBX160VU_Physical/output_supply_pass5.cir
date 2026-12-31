@@ -1,0 +1,15 @@
+160VU output stage and physical regulator, remaining load represented as constant current
+.include models.lib
+.include passives.lib
+.include period_board_models.lib
+.param CAP_ESR_ELEC=1 CAP_ESR_TANT=1 LOAD=600
+.include supply_160_pass5.inc
+IPL VP 0 .050
+INL VN 0 -.029
+IP24 VP24 0 .004
+IN24 VN24 0 -.002
+VDRIVER DRIVER_IN 0 DC 0 SIN(0 .8 1000)
+.include output_160_pass5.inc
+.options method=gear reltol=1e-4 abstol=1e-12 vntol=1e-6
+.nodeset v(vp)=15 v(vn)=-15 v(vp24)=24 v(vn24)=-24 v(pbase)=23 v(nbase)=-16 v(err723)=10.76 v(out723)=9.45 v(sense723)=8.964 v(oa6vp)=15 v(oa6vn)=-15 v(muteg)=-24 v(mutetimer)=-24 v(mutehold)=21 v(bootp)=11 v(bootn)=-11
+.end
