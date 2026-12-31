@@ -1,0 +1,39 @@
+* LM723 error amplifier/output section from TI SNVS765C p15.
+* Q7-Q16 with original resistors; reference generator and common PNP bias
+* still surrogate (7.15V nominal and fitted R2 current). Not full die.
+* VCC VC GND VREF NONINV INV COMP OUT CL CS
+.subckt LM723_P5 VP VC VN REF P N COMP OUT CL CS params: VREF0=7.15
+* Q2/D1/R1,R2 establish the shared PNP current mirror.
+D1 Z6 VP Z62
+R2 CB2 Z6 22k
+IZ6 Z6 VN .65m
+R1 VP E2 900
+Q2 CB2 CB2 E2 P723
+R4 VP E7 1.8k
+R5 VP E8 1.8k
+Q7 B9 CB2 E7 P723
+Q8 COMP CB2 E8 P723
+VREF REF VN {VREF0}
+Q9 REF B9 BIAS N723
+Q10 B9 BIAS E10 N723
+R7 E10 VN 300
+R10 BIAS VN 10k
+Q13 TAIL BIAS E13 N723 area=2
+R11 E13 VN 150
+Q11 REF P TAIL N723
+Q12 COMP N TAIL N723
+Q14 VP COMP DRIVE N723
+Q15 VC DRIVE OUT NPASS
+R6 DRIVE OUT 15k
+Q16 COMP LIM CS N723
+R24 CL LIM 400
+* Reference section current missing from provisional physical core.
+IREF VP VN .35m
+.model N723 NPN(IS=1e-15 BF=120 VAF=80 IKF=.02 CJE=1p CJC=.5p TF=.5n TR=20n RB=100)
+.model P723 PNP(IS=1e-15 BF=35 VAF=35 IKF=.01 CJE=2p CJC=1p TF=15n TR=100n RB=150)
+.model NPASS NPN(IS=1e-14 BF=80 VAF=60 IKF=.15 CJE=12p CJC=6p TF=3n TR=100n RB=20)
+.model Z62 D(IS=1e-14 BV=6.2 IBV=.1m RS=10 CJO=15p)
+.ends
+* 1N960B: 9.1V at 14mA, Zzt max 7.5ohm, Zzk max 700ohm at .5mA.
+* SPICE single-slope avalanche approximation; low-current curve not measured.
+.model Z960B D(IS=1e-14 N=1.5 RS=5.5 BV=9.023 IBV=14m CJO=30p)
