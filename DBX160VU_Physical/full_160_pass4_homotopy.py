@@ -34,7 +34,7 @@ BM INM0 0 V={{v(AUDIO)*v(ENV)}}''')
 # Actual after 20ms: all seed paths electrically open. Only transient startup is assisted.
 params='VHELP HELP 0 PWL(0 10 .002 10 .004 1 .006 .01 .010 .0001 .015 0 '+str(duration)+' 0)\n'
 for n,v in seed.items():params+=f'BH_{n} {n} 0 I={{v(HELP)*(v({n})-({v}))}}\n'
-p=Path(f'full_160_pass4_homotopy_{db:g}_{th:g}_{rp:g}_{f:g}_{lc:g}_{rc:g}_scratch.cir');p.write_text(base.replace('.options method=gear reltol=1e-5 abstol=1e-13','.options method=gear reltol=1e-4 abstol=1e-12 vntol=1e-6 itl4=100').replace('.end\n',params+'.end\n'))
+p=Path(f'full_160_pass4_homotopy_{db:g}_{th:g}_{rp:g}_{f:g}_{lc:g}_{rc:g}_scratch.cir');p.write_text(base.replace('.options method=gear reltol=1e-5 abstol=1e-13',f'.options method=gear reltol={os.getenv("DBX160_RELTOL","1e-4")} abstol={os.getenv("DBX160_ABSTOL","1e-12")} vntol={os.getenv("DBX160_VNTOL","1e-6")} itl4=100').replace('.end\n',params+'.end\n'))
 s.source(p);s.cmd('op')
 print('assisted OP',[(n,float(s.vec('v('+n+')')[0])) for n in seed],flush=True)
 assert 7.4<s.vec('v(vpv)')[0]<7.6 and s.vec('v(oa6vp)')[0]>10 and s.vec('v(oa6vn)')[0]<-10
