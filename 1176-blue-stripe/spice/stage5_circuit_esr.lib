@@ -1,0 +1,416 @@
+* Original UA 1176 factory drawing, PDF page 48 (1-based), nominal parts.
+* Blocks do not imply validated complete netlist. See README and ledger.
+* Missing model names intentionally unresolved: no silent replacements.
+* Attenuator knob law not established. Set actual bridge and shunt resistance.
+.subckt ATTENUATOR INP INM PRI params: RBRIDGE=1 RSHUNT=1Meg
+R1A INP PRI {RBRIDGE}
+R2 INP AT 620
+R3 AT PRI 620
+R1B AT INM {RSHUNT}
+.ends ATTENUATOR
+
+* Original input transformer secondary and gain-reduction network.
+* FET model replaceable via cloning this subcircuit and changing J1 card.
+.subckt GR_CELL SEC CV GR GND
+R4 SEC GND 270
+R5 SEC GR 27k
+RGR_CELL_C1_ESR GR C1i 8.48826363
+C1 C1i C1B .15u
+RGR_CELL_C1_INS C1i C1B 10G
+R6 C1B GATE 560k
+R7 GATE CV 560k
+C22 CV GND .012u
+J1 GR GATE GND FET_5457_CAND
+.ends GR_CELL
+
+* Measured service-equivalent FET option; not original U2244 identification.
+.subckt GR_CELL_MATCHED SEC CV GR GND
+R4 SEC GND 270
+R5 SEC GR 27k
+RGR_CELL_MATCHED_C1_ESR GR C1i 8.48826363
+C1 C1i C1B .15u
+RGR_CELL_MATCHED_C1_INS C1i C1B 10G
+R6 C1B GATE 560k
+R7 GATE CV 560k
+C22 CV GND .012u
+J1 GR GATE GND Q1_MATCHED_1
+.ends GR_CELL_MATCHED
+
+* Preamp, Q2/Q3; unresolved R8 and C7 passed explicitly (no default).
+* Q2 candidate not validated. C3/c4/c5 read from scan; verify obscured correction slashes.
+.subckt PREAMP GR PAOUT V30 GND params: R8VAL=0 C7VAL=0
+RPREAMP_C2_ESR GR C2i 8.48826363
+C2 C2i C2B .15u
+RPREAMP_C2_INS C2i C2B 10G
+R8 C2B G2 {R8VAL}
+R9 D2 G2 3.9Meg
+R10 G2 GND 2.2Meg
+J2 D2 G2 S2 FET_5457_CAND
+R11 S2 S2T 10k
+RPREAMP_C3_ESR S2 C3i 20.7232999
+C3 C3i S2T 6.4u
+* max-leakage spec equivalent 15625000 ohm
+R12 S2T GND 1k
+R13 VP D2 47k
+Q3 C3N D2 E3 BJT_3707_CAND
+R14 VP C3N 22k
+R15 E3 GND 20k
+RPREAMP_C5_ESR E3 C5i 2.32100959
+C5 C5i GND 80u
+* max-leakage spec equivalent 1250000 ohm
+R16 C3N S2T 47k
+C6 C3N S2T 33p
+R17 V30 VP 8.2k
+RPREAMP_C4_ESR VP C4i 2.32100959
+C4 C4i GND 80u
+* max-leakage spec equivalent 1250000 ohm
+RPREAMP_C7_ESR C3N C7i 1.2732395
+C7 C7i PAOUT {C7VAL}
+RPREAMP_C7_INS C7i PAOUT 1.25G
+.ends PREAMP
+
+* Output amplifier. Transformer exposed as electrical terminals (not an ideal gain).
+* C10 must be supplied from archival verification, R30 physically selected.
+* DCR, core, feedback polarity and dynamic loading must come from T2 model.
+.subckt LINEAMP WIPER COL EMIT EMITRET SLATE V30 GND params: C10VAL=1u R30VAL=120k
+RLINEAMP_C8_ESR WIPER C8i 8.48826363
+C8 C8i G4 .15u
+RLINEAMP_C8_INS C8i G4 10G
+R24 D4 G4 15Meg
+R25 G4 GND 3.3Meg
+J4 D4 G4 S4 FET_5457_CAND
+R26 VL D4 33k
+R27 S4 ST4 12k
+RLINEAMP_C9_ESR S4 C9i 20.7232999
+C9 C9i ST4 6.4u
+* max-leakage spec equivalent 15625000 ohm
+R28 ST4 GND 560
+RLINEAMP_C10_ESR D4 C10i 1.2732395
+C10 C10i B5 {C10VAL}
+RLINEAMP_C10_INS C10i B5 1.25G
+R29 COL B5 1.2Meg
+C11 COL B5 47p
+R30 B5 D30 {R30VAL}
+D1 D30 GND D_1N914_CAND
+Q5 VL B5 B6 BJT_3707_CAND
+Q6 COL B6 EMIT BJT_3053_CAND
+R35 V30 VL 8.2k
+RLINEAMP_C12_ESR VL C12i 2.32100959
+C12 C12i GND 80u
+* max-leakage spec equivalent 1250000 ohm
+R32 EMITRET GND 39
+C14 EMIT GND .033u
+R33 COL SNUB 560
+C15 SNUB SLATE .0047u
+R34 SLATE ST4 8.2k
+C16 SLATE ST4 33p
+.ends LINEAMP
+
+* Sidechain differential-output amplifier, only; rectification and timing separate.
+.subckt CONTROLAMP SCIN RECT1 RECT2 V30 GND params: R45VAL=560k
+RCONTROLAMP_C17_ESR SCIN C17i 1.27323954
+C17 C17i B7 1u
+RCONTROLAMP_C17_INS C17i B7 10G
+R36 C7N B7 1Meg
+R37 B7 GND 560k
+Q7 C7N B7 E7 BJT_3707_CAND
+R38 VS C7N 47k
+Q8 V30 C7N E8 BJT_3707_CAND
+R39 E7 ET8 4.7k
+R40 E8 ET8 2.4k
+R41 ET8 GND 270
+R42 E8 B9 180k
+R43 B9 ET10 47k
+R45 B9 ET10 {R45VAL}
+Q9 C9N B9 E9 BJT_3707_CAND
+R46 E7 E10 22k
+R47 VS C9N 47k
+Q10 V30 C9N E10 BJT_3707_CAND
+R48 E9 ET10 8.2k
+R49 E10 ET10 2.4k
+R50 ET10 GND 180
+R51 V30 VS 8.2k
+RCONTROLAMP_C18_ESR VS C18i 2.32100959
+C18 C18i GND 80u
+* max-leakage spec equivalent 1250000 ohm
+RCONTROLAMP_C19_ESR E10 C19i 20.7232999
+C19 C19i RECT1 6.4u
+* max-leakage spec equivalent 15625000 ohm
+RCONTROLAMP_C20_ESR E8 C20i 20.7232999
+C20 C20i RECT2 6.4u
+* max-leakage spec equivalent 15625000 ohm
+.ends CONTROLAMP
+
+* PSU, original topology from factory drawing. Transformer secondary center tap = GND.
+* TS4 rectifier and 30/10 V zener cards deliberately undefined pending model fit.
+* Capacitor ESR and aging not yet modeled; nominal capacitance only.
+.subckt PSU AC1 AC2 V30 VN10 GND
+D4 AC1 RAWP TS4_REQUIRED
+D5 AC2 RAWP TS4_REQUIRED
+D6 RAWN AC2 TS4_REQUIRED
+D7 RAWN AC1 TS4_REQUIRED
+RPSU_C23_ESR RAWP C23i 0.0663145596
+C23 C23i GND 2000u
+* max-leakage spec equivalent 50000 ohm
+R80 RAWP V30 250
+RPSU_C24_ESR V30 C24i 0.0663145596
+C24 C24i GND 2000u
+* max-leakage spec equivalent 50000 ohm
+D8 GND V30 Z30_REQUIRED
+R81 RAWN NMID 1.5k
+RPSU_C25_ESR GND C25i 0.0663145596
+C25 C25i NMID 2000u
+* max-leakage spec equivalent 50000 ohm
+R82 NMID VN10 1k
+RPSU_C26_ESR GND C26i 0.0663145596
+C26 C26i VN10 2000u
+* max-leakage spec equivalent 50000 ohm
+D9 VN10 GND Z10_REQUIRED
+.ends PSU
+
+* Ratio ladder contact taps exposed; close matching contacts externally.
+* R22 scan appears 56k; verify against better original scan before acceptance.
+.subckt RATIO_LADDERS PAOUT A4 A8 A12 A20 B4 B8 B12 B20 QBIAS VN10 GND params: R22VAL=56k
+R21 A4 A8 56k
+R20 A8 A12 56k
+R19 A12 A20 130k
+VTOP PAOUT A20 0
+R22 A4 GND {R22VAL}
+VBASE QBIAS B4 0
+R61 B4 B8 470
+R62 B8 B12 470
+R63 B12 B20 2.7k
+R64 B20 VN10 1.2k
+.ends RATIO_LADDERS
+
+* Documented physical anti-pop modification. All other original components retained.
+.subckt RATIO_POP_MOD PAOUT A4 A8 A12 A20 B4 B8 B12 B20 QBIAS VN10 GND params: R22VAL=56k
+R21 A4 A8 56k
+R20 A8 A12 56k
+R19 A12 A20 68k
+R78 PAOUT A20 47k
+R22 A4 GND {R22VAL}
+VBASE QBIAS B4 0
+R61 B4 B8 470
+R62 B8 B12 470
+R63 B12 B20 2.7k
+R64 B20 VN10 1.2k
+.ends RATIO_POP_MOD
+
+* Later Blue Stripe switchboard resistor values (factory serial 125+ drawing
+* and owner transcription GroupDIY post #54). Retrofit on 101-125 host:
+* keep original detector/Q-bias network, not a complete Rev AB circuit.
+.subckt RATIO_BLUE_STRIPE_LATER PAOUT A4 A8 A12 A20 B4 B8 B12 B20 QBIAS VN10 GND
+R21 A4 A8 56k
+R20 A8 A12 56k
+R19 A12 A20 68k
+R78 PAOUT A20 47k
+R22 A4 GND 47k
+R58 QBIAS B4 120
+R61 B4 B8 470
+R62 B8 B12 470
+R63 B12 B20 1.5k
+R64 B20 VN10 2.2k
+.ends RATIO_BLUE_STRIPE_LATER
+
+* Rectifier and time network; resistance values taken from original scan.
+* Positions are electrical fractions, not calibrated front panel positions.
+* THRESH = selected DC ratio ladder tap; CV attached to 0.22u in GR_CELL.
+* Contact and capacitor technology pending; no arbitrary equivalents.
+.subckt DETECTOR A B THRESH QBIAS CV VN10 GND params: ATT=.5 REL=.5 BIAS=.5
+R52 A THRESH 47k
+R53 THRESH B 47k
+RDETECTOR_C21_ESR GND C21i 2.32100959
+C21 C21i THRESH 80u
+* max-leakage spec equivalent 1250000 ohm
+D2 A DET FD333_REQUIRED
+D3 B DET FD333_REQUIRED
+R54 DET ATW 12k
+R55A DET ATW {max(1m,25000*ATT)}
+R55B ATW CV {max(1m,25000*(1-ATT))}
+R56A CV RLW {max(1m,5Meg*REL)}
+R56B RLW QBIAS {max(1m,5Meg*(1-REL))}
+R57 RLW QBIAS 270k
+R59A GND QBIAS {max(1m,2000*BIAS)}
+R59B QBIAS R58N {max(1m,2000*(1-BIAS))}
+R58 R58N VN10 3.9k
+.ends DETECTOR
+
+
+* Serial 125–216 factory Rev A service drawing, page 49 (1-based).
+.subckt GR_CELL_125 SEC CV GR GND
+R4 SEC GND 270
+R5 SEC GR 27k
+RGR_CELL_125_C1_ESR GR C1i 8.48826363
+C1 C1i C1B .15u
+RGR_CELL_125_C1_INS C1i C1B 10G
+R6 C1B GATE 2.2Meg
+R7 GATE CV 2.2Meg
+C6 GATE CV 6.8p
+RGR_CELL_125_C22_ESR CV C22i 5.78745248
+C22 C22i GND .22u
+RGR_CELL_125_C22_INS C22i GND 10G
+J1 GR GATE GND FET_5457_125_SELECTED
+.ends GR_CELL_125
+
+.subckt PREAMP_125 GR PAOUT V30 GND params: R8VAL=0 C7VAL=0
+RPREAMP_125_C2_ESR GR C2i 8.48826363
+C2 C2i C2B .15u
+RPREAMP_125_C2_INS C2i C2B 10G
+R8 C2B G2 {R8VAL}
+R9 D2 G2 3.9Meg
+R10 G2 GND 2.2Meg
+J2 D2 G2 S2 FET_5457_CAND
+R11 S2 S2T 9.1k
+RPREAMP_125_C3_ESR S2 C3i 20.7232999
+C3 C3i S2T 6.4u
+* max-leakage spec equivalent 15625000 ohm
+R12 S2T GND 2.2k
+R13 VP D2 47k
+Q3 C3N D2 E3 BJT_3707_CAND
+R14 VP C3N 22k
+R15 E3 GND 20k
+RPREAMP_125_C5_ESR E3 C5i 2.32100959
+C5 C5i GND 80u
+* max-leakage spec equivalent 1250000 ohm
+R16 C3N S2T 100k
+R17 V30 VP 4.7k
+RPREAMP_125_C4_ESR VP C4i 2.32100959
+C4 C4i GND 80u
+* max-leakage spec equivalent 1250000 ohm
+RPREAMP_125_C7_ESR C3N C7i 1.2732395
+C7 C7i PAOUT {C7VAL}
+RPREAMP_125_C7_INS C7i PAOUT 1.25G
+.ends PREAMP_125
+
+.subckt CONTROLAMP_125 SCIN RECT1 RECT2 V30 GND params: R45VAL=270k
+RCONTROLAMP_125_C17_ESR SCIN C17i 1.27323954
+C17 C17i B7 1u
+RCONTROLAMP_125_C17_INS C17i B7 10G
+R36 C7N B7 1Meg
+R37 B7 GND 470k
+Q7 C7N B7 E7 BJT_3707_SC_SELECTED
+R38 VS C7N 47k
+Q8 V30 C7N E8 BJT_3707_SC_SELECTED
+R39 E7 ET8 4.7k
+R40 E8 ET8 2.4k
+R41 ET8 GND 270
+R42 E8 B9 180k
+R43 B9 ET10 47k
+R45 B9 ET10 {R45VAL}
+Q9 C9N B9 E9 BJT_3707_SC_SELECTED
+R46 E7 E10 47k
+R47 VS C9N 47k
+Q10 V30 C9N E10 BJT_3707_SC_SELECTED
+R48 E9 ET10 8.2k
+R49 E10 ET10 2.4k
+R50 ET10 GND 180
+R51 V30 VS 4.7k
+RCONTROLAMP_125_C18_ESR VS C18i 3.71361534
+C18 C18i GND 50u
+* max-leakage spec equivalent 2000000 ohm
+RCONTROLAMP_125_C19_ESR E10 C19i 20.7232999
+C19 C19i RECT1 6.4u
+* max-leakage spec equivalent 15625000 ohm
+RCONTROLAMP_125_C20_ESR E8 C20i 20.7232999
+C20 C20i RECT2 6.4u
+* max-leakage spec equivalent 15625000 ohm
+.ends CONTROLAMP_125
+
+.subckt RATIO_125 PAOUT A4 A8 A12 A20 B4 B8 B12 B20 QBIAS VN10 GND
+R21 A4 A8 56k
+R20 A8 A12 56k
+R19 A12 A20 68k
+R18 PAOUT A20 47k
+R22 A4 GND 47k
+R58 QBIAS B4 120
+R61 B4 B8 470
+R62 B8 B12 470
+R63 B12 B20 1.5k
+R64 B20 VN10 2.2k
+.ends RATIO_125
+
+.subckt DETECTOR_125 A B THRESH QBIAS CV VN10 GND params: ATT=.5 REL=.5 BIAS=.5
+R52 A THRESH 47k
+R53 THRESH B 47k
+RDETECTOR_125_C21_ESR GND C21i 2.32100959
+C21 C21i THRESH 80u
+* max-leakage spec equivalent 1250000 ohm
+D2 A DET FD333_REQUIRED
+D3 B DET FD333_REQUIRED
+R54 DET ATW 12k
+C27 DET ATW .012u
+R55A DET ATW {max(1m,25000*ATT)}
+R55B ATW CV {max(1m,25000*(1-ATT))}
+R56A CV RLW {max(1m,5Meg*REL)}
+R56B RLW QBIAS {max(1m,5Meg*(1-REL))}
+R57 RLW QBIAS 270k
+R59 QBIAS QBREF {max(1m,2000*BIAS)}
+R60 QBIAS QBREF 680
+R83 QBREF GND 1k
+.ends DETECTOR_125
+
+* Factory GR meter in GR mode. R65 is the real CV-to-Q11 load.
+* R44 is a selected tracking resistor (factory calibration). 1k is initial,
+* not final; 3.9k provisional meter impedance pending original Weston data.
+* Null and zero pot tracks explicit. The meter is between the collectors in GR.
+.subckt METER_125 CV V30 VN10 GND params: R44VAL=1000 RMETVAL=3900 NULL=.5 ZERO=.5
+R65 CV GM 3.9Meg
+J11 DM GM SM FET_5457_125_SELECTED
+R66 SM VN10 10k
+R79 V30 DM 15k
+R67 DM CM12 3.9k
+Q12 CM12 SM EM12 BJT_3707_METER_MATCHED
+Q13 CM13 BM13 EM13 BJT_3707_METER_MATCHED
+RMETER CM12 CM13 {RMETVAL}
+R44 EM12 EM13 {R44VAL}
+R68 EM12 MTAIL 820
+R69 MTAIL EM13 820
+R70 MTAIL ZW 4.7k
+R72 VN10 ZL 1.5k
+R71A ZL ZW {max(1m,2000*ZERO)}
+R71B ZW ZR {max(1m,2000*(1-ZERO))}
+R73 ZR GND 680
+R74 GND NL 1k
+R75A NL BM13 {max(1m,2000*NULL)}
+R75B BM13 NR {max(1m,2000*(1-NULL))}
+R76 NR VN10 18k
+.ends METER_125
+
+* Factory line amplifier: R31/C13 series feedback branch and C11 10p. R31
+* value partly obscured, 3.3k corroborated by MNATS 125 documentation.
+.subckt LINEAMP_125 WIPER COL EMIT EMITRET SLATE V30 GND params: C10VAL=1u R30VAL=150k
+RLINEAMP_125_C8_ESR WIPER C8i 8.48826363
+C8 C8i G4 .15u
+RLINEAMP_125_C8_INS C8i G4 10G
+R24 D4 G4 15Meg
+R25 G4 GND 3.3Meg
+J4 D4 G4 S4 FET_5457_CAND
+R26 VL D4 33k
+R27 S4 ST4 12k
+RLINEAMP_125_C9_ESR S4 C9i 20.7232999
+C9 C9i ST4 6.4u
+* max-leakage spec equivalent 15625000 ohm
+R28 ST4 GND 560
+RLINEAMP_125_C10_ESR D4 C10i 1.2732395
+C10 C10i B5 {C10VAL}
+RLINEAMP_125_C10_INS C10i B5 1.25G
+R29 COL B5 1.2Meg
+C11 COL B5 10p
+R30 B5 D30 {R30VAL}
+D1 D30 GND D_1N914_CAND
+Q5 VL B5 B6 BJT_3707_LOW_SELECTED
+Q6 COL B6 EMIT BJT_3053_CAND
+R35 V30 VL 8.2k
+RLINEAMP_125_C12_ESR VL C12i 2.32100959
+C12 C12i GND 80u
+* max-leakage spec equivalent 1250000 ohm
+R31 ST4 FB31 3.3k
+C13 FB31 EMITRET .001u
+R32 EMITRET GND 39
+C14 EMIT GND .033u
+R33 COL SNUB 560
+C15 SNUB SLATE .0047u
+R34 SLATE ST4 8.2k
+C16 SLATE ST4 33p
+.ends LINEAMP_125
