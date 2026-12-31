@@ -1,0 +1,42 @@
+[
+  {
+    "case": "release2_0.csv",
+    "input_dbu": -10.003692838717624,
+    "low_input_dbu": -29.86392823848815,
+    "uncompressed_ref_dbu": 10.000106820469675,
+    "actual_gr_db": 10.044731322448946,
+    "release_63_final_ms": 70.75000000000009,
+    "meter_gr_db": -9.97828777181424,
+    "solver_log": "failures 0 fallbacks 6 iterations 199362 elapsed 2.31687"
+  },
+  {
+    "case": "release2_1.csv",
+    "input_dbu": -10.003547239738337,
+    "low_input_dbu": -29.8639057988878,
+    "uncompressed_ref_dbu": 10.000129794505959,
+    "actual_gr_db": 10.058371207144694,
+    "release_63_final_ms": 1087.7500000000002,
+    "meter_gr_db": -9.993035243051393,
+    "solver_log": "failures 0 fallbacks 4 iterations 513174 elapsed 7.36741"
+  },
+  {
+    "case": "release4_0.csv",
+    "input_dbu": -10.00542261598245,
+    "low_input_dbu": -29.79879317344453,
+    "uncompressed_ref_dbu": 9.999921923040096,
+    "actual_gr_db": 10.044401982795012,
+    "release_63_final_ms": 70.75000000000009,
+    "meter_gr_db": -9.957589852704732,
+    "solver_log": "failures 0 fallbacks 7 iterations 370771 elapsed 4.31977"
+  },
+  {
+    "case": "release4_1.csv",
+    "input_dbu": -10.005210347860869,
+    "low_input_dbu": -29.798700576739414,
+    "uncompressed_ref_dbu": 9.999914793567102,
+    "actual_gr_db": 10.05871624724323,
+    "release_63_final_ms": 1087.7500000000002,
+    "meter_gr_db": -9.990009654612827,
+    "solver_log": "failures 0 fallbacks 6 iterations 980776 elapsed 9.52991"
+  }
+]

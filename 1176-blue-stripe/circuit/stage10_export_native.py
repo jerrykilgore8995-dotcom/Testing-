@@ -67,7 +67,7 @@ for f in re.findall(r'^\.include (\S+)',bench.read_text(),re.M):
             m=re.match(r'\.model (\S+) (\w+)\((.*)\)',l,re.I)
             if m:models[m[1].upper()]=params(m[3])
         elif sub:lib[sub][2].append(l)
-nodes={'0':0};branch={};dev=[];pwl=[];internal={}
+nodes={'0':0};branch={};dev=[];pwl=[];internal={};noise_cards={}
 def node(s):return nodes.setdefault(s,len(nodes))
 def add(kind,ns,v=(),ident=''):
     dev.append((kind,ns,list(v),ident))
@@ -95,6 +95,7 @@ def flatten(seq,prefix='',ports={},par={}):
         elif kind=='R':
             var={'XATT.R1A':1,'XATT.R1B':2,'R23A':3,'R23B':4,'XDET.R55A':5,'XDET.R55B':6,'XDET.R56A':7,'XDET.R56B':8,'RSCINPUT':17}
             if hairball:var.update({'XATT.R1C':18,'XDET.R59':19,'XDET.R54':20})
+            if len(p)>4 and p[4].upper() in models:noise_cards[name]=models[p[4].upper()]
             for j,rr in enumerate((4,8,12,20)):
                 var[f'RSW_A{rr}']=9+j;var[f'RSW_B{rr}']=13+j
             add('R',[n(p[1]),n(p[2])],[val(p[3],par),var.get(name,0) if runtime else 0],name)
@@ -147,10 +148,10 @@ def flatten(seq,prefix='',ports={},par={}):
         elif kind=='F':add('F',[n(p[1]),n(p[2]),'@'+prefix+p[3].upper()],[val(p[4],par)],name)
         elif kind=='G':add('G',[n(p[1]),n(p[2]),n(p[3]),n(p[4])],[val(p[5],par)],name)
         elif kind=='J':
-            m=models[p[4].upper()]; d,g,ss=map(n,p[1:4]);d=intrinsic(name,d,'D',m.get('RD',0));ss=intrinsic(name,ss,'S',m.get('RS',0))
+            m=models[p[4].upper()]; noise_cards[name]=m; d,g,ss=map(n,p[1:4]);d=intrinsic(name,d,'D',m.get('RD',0));ss=intrinsic(name,ss,'S',m.get('RS',0))
             add('J',[d,g,ss],[m.get(k,df) for k,df in [('VTO',-2),('BETA',1e-4),('LAMBDA',0),('IS',1e-14),('N',1),('CGS',0),('CGD',0),('PB',1),('M',.5),('FC',.5)]],name)
         elif kind=='Q':
-            m=models[p[4].upper()];c,b,e=map(n,p[1:4]);c=intrinsic(name,c,'C',m.get('RC',0));b=intrinsic(name,b,'B',m.get('RB',0));e=intrinsic(name,e,'E',m.get('RE',0))
+            m=models[p[4].upper()];noise_cards[name]=m;c,b,e=map(n,p[1:4]);c=intrinsic(name,c,'C',m.get('RC',0));b=intrinsic(name,b,'B',m.get('RB',0));e=intrinsic(name,e,'E',m.get('RE',0))
             add('Q',[c,b,e],[((m.get(k,df) or df) if k in ('IKF','IKR','VAF','VAR') else m.get(k,df)) for k,df in [('IS',1e-16),('BF',100),('BR',1),('VAF',1e30),('VAR',1e30),('IKF',1e30),('IKR',1e30),('NF',1),('NR',1),('ISE',0),('ISC',0),('NE',1.5),('NC',2),('CJE',0),('VJE',.75),('MJE',.33),('CJC',0),('VJC',.75),('MJC',.33),('FC',.5),('TF',0),('TR',0),('ITF',0),('VTF',0),('XTF',0)]],name)
         elif kind=='D':
             m=models[p[3].upper()];a,b=map(n,p[1:3]);a=intrinsic(name,a,'A',m.get('RS',0))
@@ -175,6 +176,19 @@ header=P/'realtime'/('netlist_hairball_v114.hpp' if hairball else 'netlist_facto
 header.write_text('// stage 10 generated from '+board+(' selected C22/R54/R56 and meter trims' if hairball and hb_selected else '')+(' selected FD333 upper-bound leakage experimental' if selected else '')+' passive='+str(components)+' ratio '+str(ratio)+(' physical rails' if physical else ' nominal rails')+'\n'+f'constexpr bool runtimeControls={str(runtime).lower()}; constexpr double initialInput={r["rotation"]:.17g},initialOutput={r["output_rotation"]:.17g}; constexpr int initialRatio={ratio}; constexpr int N={N}; constexpr int Nnode={len(nodes)}; constexpr int outNode={nodes["BLUE"]}; constexpr int cvNode={nodes["CV"]}; constexpr int inputBranch={len(nodes)+branch["VIN"]};\n'+
     (f'constexpr int gateNode={nodes["XGR.GATE"]},inputNode={nodes["INP"]},meterPlusNode={nodes["XMETER.MP"]},meterMinusNode={nodes["XMETER.MN"]},detNode={nodes["XDET.DET"]},attackWiperNode={nodes["XDET.ATW"]}; constexpr double calibratedBias={bias:.17g},releaseTrack={4.7e6 if hb_selected else 5e6:.17g},attackShunt={1140. if hb_selected else 1200.:.17g};\n' if hairball else '')+'static const double dcInitial[N]='+ar(x)+';\nstatic const char* names[N]={'+','.join('"'+n+'"' for n in [*nodes,*branch])+'};\nstatic const double curve[][2]={'+','.join(ar(v) for v in pwl)+'};\n'+
     'static constexpr Device devices[]={\n'+',\n'.join('{Kind::'+k+','+ar([ix(a) for a in ns])+','+ar(v)+'}' for k,ns,v,name in dev)+'\n};\n')
+if hairball:
+    from scipy.optimize import nnls
+    fc=np.array([5.,20.,80.,320.,1280.,5120.,20480.])
+    f=np.geomspace(20.,20000.,512)
+    response=(2*fc[None,:]/np.pi)/(fc[None,:]**2+f[:,None]**2)
+    def nc(name):
+        m=noise_cards.get(name,{})
+        k,a,e=[m.get(key,d) for key,d in [('KF',0),('AF',1),('EF',1)]]
+        w=np.sqrt(nnls(response*f[:,None]**e,np.ones(len(f)))[0]) if k else np.zeros(len(fc))
+        return [k,a,e,*w]
+    with header.open('a') as fd:
+        fd.write('static constexpr double noiseCorners[]='+ar(fc.tolist())+';\n')
+        fd.write('static constexpr double noiseCards[][10]={'+','.join(ar(nc(name)) for kind,ns,v,name in dev)+'};\n')
 print('export',N,'unknowns',len(dev),'devices',len(pwl),'PWL points','bias',bias)
 if 'no-reference' in sys.argv[3:]:sys.exit(0)
 # Native SPICE steady reference for matching fixed controls.

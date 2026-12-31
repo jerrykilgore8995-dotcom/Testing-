@@ -14,7 +14,7 @@ public:
  juce::AudioProcessorValueTreeState apvts;
  std::unique_ptr<Core> core;std::unique_ptr<OS> dsp;
  std::atomic<float> meterDb{0},vuDb{-20};
- double meterSmooth=0;std::atomic<int> unresolved{0};
+ double meterSmooth=0;bool lastNoise=true;std::atomic<int> unresolved{0};
  float last[7]={-1,-1,-1,-1,-1,-1,-1};int activeOS=2;
  // -18dBFS = +4dBu at the nominal matched 600-ohm input.
  static constexpr double fsVolts=.775*1.4142135623730951*12.589254117941675;
@@ -29,6 +29,7 @@ public:
    l.add(std::make_unique<C>(juce::ParameterID{"meter",1},"Meter",juce::StringArray{"GR","+8","+4","Off"},0));
    l.add(std::make_unique<B>(juce::ParameterID{"gr",1},"Gain reduction",true));
    l.add(std::make_unique<C>(juce::ParameterID{"os",1},"Oversampling (next prepare)",juce::StringArray{"2x","4x"},0));
+   l.add(std::make_unique<B>(juce::ParameterID{"noise",1},"Circuit noise",true));
    return l;
  }
  Processor():juce::AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::mono(),true).withOutput("Output",juce::AudioChannelSet::mono(),true)),apvts(*this,nullptr,"Parameters",layout()){}
@@ -42,6 +43,9 @@ public:
    activeOS=val("os")>.5f?4:2;core=std::make_unique<Core>(rate*activeOS);dsp=std::make_unique<OS>(*core,activeOS);
    const int r[]={20,12,8,4,4};int index=juce::jlimit(0,4,int(val("ratio")));
    if(!core->prepareSwitchPlans(val("input"),val("output"),val("attack"),1.-val("release"),r[index],val("gr")>.5,index==4))unresolved.fetch_add(1);
+   #ifdef REVA_HAIRBALL_V114
+   lastNoise=val("noise")>.5f;core->enableNoise(lastNoise);
+#endif
    meterSmooth=0;setLatencySamples(OS::latency(activeOS));std::fill(std::begin(last),std::end(last),-1.f);
  }
  void releaseResources()override{dsp.reset();core.reset();}
@@ -54,13 +58,16 @@ public:
      std::copy(values,values+7,last);
    }
    auto* x=audio.getWritePointer(0);double energy=0;
+#ifdef REVA_HAIRBALL_V114
+   bool noise=val("noise")>.5f;if(noise!=lastNoise){core->enableNoise(noise);lastNoise=noise;}
+   const double coeff=1.-std::exp(-1./(.065*getSampleRate()));
+#endif
    for(int i=0;i<audio.getNumSamples();++i){
       // The real input source has Thevenin amplitude twice matched terminal volts.
       double y=dsp->process(2*fsVolts*x[i]);energy+=y*y;x[i]=float(y/fsVolts);
 #ifdef REVA_HAIRBALL_V114
       // Actual bridge current, with a mechanical VU response; tracking is
       // a nominal trim and is not claimed as hardware-calibrated.
-      const double coeff=1.-std::exp(-1./(.065*getSampleRate()));
       meterSmooth+=coeff*(core->meterVolts()-meterSmooth);
 #endif
    }
@@ -127,8 +134,8 @@ public:
    }
  }
  void mouseDown(const juce::MouseEvent& e)override{
-   if(!e.mods.isPopupMenu()){if(juce::Rectangle<int>(548,79,35,23).contains(e.getPosition()))setParam("gr",p.val("gr")>.5f?0.f:1.f);return;}juce::PopupMenu menu;menu.addItem(1,"2x oversampling (next prepare)",true,p.val("os")==0);menu.addItem(2,"4x oversampling (next prepare)",true,p.val("os")>0);menu.addSeparator();menu.addItem(3,"Gain reduction enabled",true,p.val("gr")>.5f);
-   menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe=juce::Component::SafePointer<Editor>(this)](int r){if(!safe)return;if(r==1||r==2)safe->setParam("os",float(r-1));if(r==3)safe->setParam("gr",safe->p.val("gr")>.5f?0.f:1.f);});
+   if(!e.mods.isPopupMenu()){if(juce::Rectangle<int>(548,79,35,23).contains(e.getPosition()))setParam("gr",p.val("gr")>.5f?0.f:1.f);return;}juce::PopupMenu menu;menu.addItem(1,"2x oversampling (next prepare)",true,p.val("os")==0);menu.addItem(2,"4x oversampling (next prepare)",true,p.val("os")>0);menu.addSeparator();menu.addItem(3,"Gain reduction enabled",true,p.val("gr")>.5f);menu.addItem(4,"Circuit noise",true,p.val("noise")>.5f);
+   menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe=juce::Component::SafePointer<Editor>(this)](int r){if(!safe)return;if(r==1||r==2)safe->setParam("os",float(r-1));if(r==3)safe->setParam("gr",safe->p.val("gr")>.5f?0.f:1.f);if(r==4)safe->setParam("noise",safe->p.val("noise")>.5f?0.f:1.f);});
  }
 };
 juce::AudioProcessorEditor* Processor::createEditor(){return new Editor(*this);}

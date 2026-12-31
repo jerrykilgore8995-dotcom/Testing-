@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <stdexcept>
 #include <utility>
+#include <cstdint>
 #include "q1_channel.hpp"
 namespace native1176 {
 enum class Kind {R,C,CQ,RV,V,L,E,F,G,MAG,PWL,J,Q,D,ACV,REVLEAK,PLAY,EXLOSS};
@@ -72,6 +73,45 @@ class Solver {
  using Vec=std::array<double,N>;
  using Mat=std::array<double,N*N>;
  Vec x{},rhs{},delta{},last{},last2{};
+#ifdef REVA_HAIRBALL_V114
+ Vec noiseRhs{};
+ bool noiseEnabled=false;
+ uint32_t rng=0x9e3779b9u;
+ std::array<std::array<double,7>,ND> flicker{};
+ std::array<double,7> noiseA{},noiseB{};
+ std::array<double,ND> thermalRms{};
+ inline double uniformNoise(){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return (double(rng)*(1./4294967296.)-.5)*3.4641016151377544;}
+ void noiseRate(){for(int j=0;j<7;++j){noiseA[j]=std::exp(-2*3.141592653589793*noiseCorners[j]/rate);noiseB[j]=std::sqrt(1-noiseA[j]*noiseA[j]);}
+   for(int id=0;id<ND;++id)if(devices[id].kind==Kind::R&&devices[id].p[1]==0)thermalRms[id]=std::sqrt(2*1.380649e-23*300.15*rate/devices[id].p[0]);}
+ inline void noiseCurrent(int a,int b,double i){if(a)noiseRhs[a]-=i;if(b)noiseRhs[b]+=i;}
+ // Sample the stochastic devices once per accepted base integration interval,
+ // never inside Newton (that would incorrectly add noise on every iteration).
+ void generateNoise(){
+   noiseRhs.fill(0);if(!noiseEnabled)return;
+   constexpr double kT=1.380649e-23*300.15,qe=1.602176634e-19;
+   auto ex=[](double z){return std::exp(std::clamp(z,-60.,35.))-1.;};
+   auto shot=[&](double current){return std::sqrt(qe*std::abs(current)*rate)*uniformNoise();};
+   auto white=[&](double conductance){return std::sqrt(2*kT*std::max(0.,conductance)*rate)*uniformNoise();};
+   for(int id=0;id<ND;++id){
+      const auto& d=devices[id];const auto* p=d.p;const auto* m=noiseCards[id];
+      const int a=d.n[0],b=d.n[1],c=d.n[2];double current=0;int na=a,nb=b;
+      switch(d.kind){
+       case Kind::R:{double g=p[1]>0?ctrlG[int(p[1])]:1/p[0];current=(x[a]-x[b])*g;noiseCurrent(a,b,p[1]>0?white(g):thermalRms[id]*uniformNoise());break;}
+       case Kind::D:{current=p[0]*ex((x[a]-x[b])/(p[1]*VT));noiseCurrent(a,b,shot(current));break;}
+       case Kind::J:{auto j=reva::channel(x[a],x[b],x[c],{p[0],p[1],p[2]});current=j.i;na=a;nb=c;
+          noiseCurrent(a,c,white(std::max(std::abs(j.d_drain),2./3*std::abs(j.d_gate))));
+          noiseCurrent(b,c,shot(p[3]*ex((x[b]-x[c])/(p[4]*VT))));noiseCurrent(b,a,shot(p[3]*ex((x[b]-x[a])/(p[4]*VT))));break;}
+       case Kind::Q:{double be=x[b]-x[c],bc=x[b]-x[a];double ibe=p[0]*ex(be/(VT*p[7])),ibc=p[0]*ex(bc/(VT*p[8]));
+         double qb=(.5*(1+std::sqrt(std::max(1e-12,1+4*(ibe/p[5]+ibc/p[6])))))/(1-bc/p[3]-be/p[4]);
+         double ibf=ibe/p[1]+p[9]*ex(be/(VT*p[11])),ibr=ibc/p[2]+p[10]*ex(bc/(VT*p[12]));
+         noiseCurrent(a,c,shot((ibe-ibc)/qb));noiseCurrent(b,c,shot(ibf));noiseCurrent(b,a,shot(ibr));current=ibf+ibr;na=b;nb=c;break;}
+       default:continue;
+      }
+      if(m[0]>0){double sum=0;for(int j=0;j<7;++j){if(m[3+j]==0)continue;auto& z=flicker[id][j];z=noiseA[j]*z+noiseB[j]*uniformNoise();sum+=m[3+j]*z;}
+        noiseCurrent(na,nb,std::sqrt(m[0]*std::pow(std::abs(current),m[1]))*sum);}
+   }
+ }
+#endif
  Mat jac{};
  std::array<std::array<double,2>,ND> q1{};
  std::array<std::array<double,2>,ND> qNow{},qa{},qb{},iPrev{};
@@ -154,7 +194,11 @@ class Solver {
  void stamp(double input,bool pattern=false,bool update=true){
    buildJac=update;
    if(update){if(active->reset.empty()||pattern)jac.fill(0);else for(int k:active->reset)jac[k]=0;}
-   rhs.fill(0); if(update)A(0,0)=1;
+   rhs.fill(0);
+#ifdef REVA_HAIRBALL_V114
+   if(noiseEnabled&&!dc&&!pattern)rhs=noiseRhs;
+#endif
+   if(update)A(0,0)=1;
    if(update)allStamp<true>(input,pattern,std::make_index_sequence<ND>{});else allStamp<false>(input,pattern,std::make_index_sequence<ND>{});
    // Numerical gmin in SPICE, also helps floating nonlinear junctions.
    for(int i=1;i<Nnode;++i){if(update)A(i,i)+=1e-12;res(i,1e-12*x[i]);}
@@ -333,18 +377,50 @@ class Solver {
     for(int i=0;i<32;++i)if(!solve(0,100)){++failures;break;}else{commit();} last=last2=x;
  }
  double process(double input){
+   const double oldInput=prevInput,oldPhase=mainsPhase;
+#ifdef REVA_HAIRBALL_V114
+   if(noiseEnabled)generateNoise();
+#endif
    mainsPhase+=2*3.141592653589793*60/rate;if(mainsPhase>=2*3.141592653589793)mainsPhase-=2*3.141592653589793;mainsCos=std::cos(mainsPhase);// The extrapolator only supplies a Newton initial guess. It does not
    // change any device law or the accepted implicit circuit equations.
    double d=input-prevInput;cor=.96*cor+.04*prevD*(d+prevD2);pwr=.96*pwr+.04*prevD*prevD;
    double k=pwr>1e-15?std::clamp(cor/pwr,0.,2.):2.;prevInput=input;prevD2=prevD;prevD=d;
-   auto prev=x;for(int i=1;i<N;++i)x[i]+=k*(x[i]-last[i])-(last[i]-last2[i]);if(!solve(input,20)){++retries;x=prev;age=0;if(!solve(input,90,true)){x=prev;age=0;++failures;return x[outNode];}}
+   auto prev=x;for(int i=1;i<N;++i)x[i]+=k*(x[i]-last[i])-(last[i]-last2[i]);
+   if(!solve(input,20)){
+      ++retries;x=prev;age=0;
+      if(!solve(input,90,true)){
+        // Retry the same physical interval with smaller implicit integration
+        // steps. Preserve and rollback charges/inductor currents on failure.
+        // No altered component values, envelope coefficients or sample holds
+        // during successful adaptive recovery.
+        const auto savedQ=q1,savedI=iPrev;
+        const double fullAlpha=alpha,endPhase=mainsPhase;
+        bool recovered=false;
+        for(int parts: {2,4,8}){
+          x=prev;q1=savedQ;iPrev=savedI;alpha=fullAlpha*parts;age=0;
+          bool good=true;
+          for(int j=1;j<=parts;j++){
+            const double frac=double(j)/parts;
+            mainsPhase=std::fmod(oldPhase+2*3.141592653589793*60/rate*frac,2*3.141592653589793);
+            mainsCos=std::cos(mainsPhase);
+            if(!solve(oldInput+(input-oldInput)*frac,160,true)){good=false;break;}
+            commit();
+          }
+          if(good){recovered=true;break;}
+        }
+        alpha=fullAlpha;mainsPhase=endPhase;mainsCos=std::cos(mainsPhase);age=0;
+        if(!recovered){x=prev;q1=savedQ;iPrev=savedI;++failures;return x[outNode];}
+        last2=last;last=prev;return x[outNode];
+      }
+   }
    last2=last;last=prev;commit();return x[outNode];
  }
  double cv()const{return x[cvNode];}
 #ifdef REVA_HAIRBALL_V114
  // Instrumentation only: keep physical capacitor/inductor charges and
  // current continuity when changing the transient observation step size.
- void instrumentRate(double sr){rate=sr;alpha=2*sr;age=0;prevD=prevD2=cor=pwr=0;last=last2=x;}
+ void enableNoise(bool enabled){noiseEnabled=enabled;noiseRate();}
+ void instrumentRate(double sr){rate=sr;alpha=2*sr;noiseRate();age=0;prevD=prevD2=cor=pwr=0;last=last2=x;}
  double gate()const{return x[gateNode];}
  double inputVolts()const{return x[inputNode];}
  double meterVolts()const{return x[meterPlusNode]-x[meterMinusNode];}

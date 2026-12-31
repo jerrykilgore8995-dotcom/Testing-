@@ -1,0 +1,15 @@
+{
+  "note": "1kHz windows of zero-input audio, includes circuit hum; not a 20Hz\u201320kHz noise integration, no hardware conformity claim",
+  "runs": [
+    {
+      "case": "noise4.csv",
+      "rms_dbu": -71.48153368502153,
+      "solver_log": "failures 0 fallbacks 0 iterations 267640 elapsed 5.44787"
+    },
+    {
+      "case": "noise2.csv",
+      "rms_dbu": -71.30156503940243,
+      "solver_log": "failures 0 fallbacks 0 iterations 139453 elapsed 3.00894"
+    }
+  ]
+}

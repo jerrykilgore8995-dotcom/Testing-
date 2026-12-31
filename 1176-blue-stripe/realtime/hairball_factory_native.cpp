@@ -17,21 +17,21 @@ int main(int argc,char**argv){
  std::string mode=argc>4?argv[4]:"release";double rot=argc>5?atof(argv[5]):rel>.5?.8872294648498884:.8893860075214736;
  double out=argc>6?atof(argv[6]):rel>.5?.07976177874746777:.0779574128584817;
  double amp=argc>7?atof(argv[7]):rel>.5?.6840377213773481:.6836719366982085;
- double f=mode=="attack"?20000:mode=="bias"?1000:2000;
+ double f=mode=="attack"?20000:(mode=="bias"||mode=="noise")?1000:2000;
  double sr=os?44100:1000000;int factor=os?os:1;
  auto core=std::make_unique<Core>(sr*factor);
- bool gr=mode!="off"&&mode!="bias";int ratio=argc>8?atoi(argv[8]):20;
+ bool gr=mode!="off"&&mode!="bias"&&mode!="noise";int ratio=argc>8?atoi(argv[8]):20;
  if(!core->initializeControls(rot,out,att,rel,ratio?ratio:4,gr,ratio==0)){std::cerr<<"initialization failed\n";return 2;}
- OS dsp(*core,factor);
+ OS dsp(*core,factor);if(mode=="noise")core->enableNoise(true);
  if(mode=="bias"&&argc>9)core->setBias(atof(argv[9]));
- double hold=mode=="attack"?1.5:mode=="release"?1.:.35;
+ double hold=mode=="attack"?1.5:mode=="release"?1.:mode=="noise"?1.5:.35;
  double dur=mode=="attack"?hold+.001:mode=="release"?hold+(rel>.5?4.5:1.0):hold;
  int latency=OS::latency(factor);int n=int(dur*sr)+latency;
  std::cout<<std::setprecision(12);
  std::cout<<"time,output_rms,input_rms,cv,gate,meter\n";
  Mean y,x;int bin=0;double lastCv=0;auto t0=std::chrono::steady_clock::now();
  for(int i=0;i<n;i++){
-   double t=i/sr;double signal=mode=="attack"?(t>=hold&&t<hold+.001?amp*sin(2*pi*f*(t-hold)):0):amp*(mode=="low"||(mode=="release"&&t>=hold)?.1:1)*sin(2*pi*f*t);
+   double t=i/sr;double signal=mode=="noise"?0:mode=="attack"?(t>=hold&&t<hold+.001?amp*sin(2*pi*f*(t-hold)):0):amp*(mode=="low"||(mode=="release"&&t>=hold)?.1:1)*sin(2*pi*f*t);
    double outV=dsp.process(signal);
    if(!std::isfinite(outV)){std::cerr<<"nonfinite sample\n";return 3;}
    if(i<latency)continue;
