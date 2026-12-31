@@ -1,0 +1,23 @@
+name: Matched 202C isolated transistor audit
+on:
+  push:
+    branches: [audit-202c-matched-20261231]
+    paths:
+      - '.github/workflows/audit-202c-matched.yml'
+      - 'E26E27/tests/audit_matched_202c.py'
+  workflow_dispatch:
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y ngspice python3-numpy
+      - run: python3 E26E27/tests/audit_matched_202c.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matched-202c-audit
+          path: |
+            audit202c/*_summary.json
+            audit202c/*.log
