@@ -1,0 +1,136 @@
+{
+  "gate_devices": [
+    {
+      "kind": "R",
+      "nodes": [
+        "XGR.C1B",
+        "XGR.GATE"
+      ],
+      "parameters": [
+        2200000.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "R",
+      "nodes": [
+        "XGR.GATE",
+        "CV"
+      ],
+      "parameters": [
+        2200000.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "C",
+      "nodes": [
+        "XGR.GATE",
+        "CV"
+      ],
+      "parameters": [
+        6.799999999999999e-12
+      ]
+    },
+    {
+      "kind": "J",
+      "nodes": [
+        "XGR.J1#D",
+        "XGR.GATE",
+        "XGR.J1#S"
+      ],
+      "parameters": [
+        -2.0,
+        0.0005138674991,
+        0.0151807278311,
+        9.56e-14,
+        1.0,
+        3.58e-12,
+        3.58e-12,
+        3.99,
+        0.5,
+        0.5
+      ]
+    }
+  ],
+  "cv_devices": [
+    {
+      "kind": "R",
+      "nodes": [
+        "XGR.GATE",
+        "CV"
+      ],
+      "parameters": [
+        2200000.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "C",
+      "nodes": [
+        "XGR.GATE",
+        "CV"
+      ],
+      "parameters": [
+        6.799999999999999e-12
+      ]
+    },
+    {
+      "kind": "R",
+      "nodes": [
+        "CV",
+        "XGR.C22I"
+      ],
+      "parameters": [
+        5.78745248,
+        0.0
+      ]
+    },
+    {
+      "kind": "R",
+      "nodes": [
+        "XDET.ATW",
+        "CV"
+      ],
+      "parameters": [
+        0.001,
+        6.0
+      ]
+    },
+    {
+      "kind": "R",
+      "nodes": [
+        "CV",
+        "XDET.RLW"
+      ],
+      "parameters": [
+        0.001,
+        7.0
+      ]
+    },
+    {
+      "kind": "R",
+      "nodes": [
+        "CV",
+        "XMETER.GM"
+      ],
+      "parameters": [
+        3900000.0,
+        0.0
+      ]
+    }
+  ],
+  "fast_release_equivalent_ohm": 256166.98292220113,
+  "nominal_cv_rc_fast_ms": 56.35673624288425,
+  "nominal_cv_rc_slow_ms": 1100.0,
+  "linearized_compensation_poles_fast_s": [
+    0.05300155890263084,
+    0.7017802247785836
+  ],
+  "linearized_compensation_poles_slow_s": [
+    0.3335744739806695,
+    2.1764255260193304
+  ],
+  "isolated_gate_rc_us": 12.847999999999999,
+  "checked": "R6,R7,C6,C1,C22,R65, intrinsic junction C; no diode/ideal driver directly at gate; C1 is a separate coupling node."
+}
