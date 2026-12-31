@@ -1,0 +1,86 @@
+name: Rev A input pot x terminal level independent timing and THD
+on:
+  push:
+    branches: [1176-reva-reduced-20shard-validation]
+    paths:
+      - '1176-blue-stripe/bounded_reva/validate_input_pot.py'
+      - '.github/workflows/reva-input-pot-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  direct-input-pot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 52952217116
+          name: bounded-fitted-tables
+          path: fitted
+      - name: Compile both unchanged circuit and bounded candidate
+        run: |
+          cp fitted/*hpp 1176-blue-stripe/bounded_reva/
+          g++ -O3 -std=c++17 -march=native -fno-math-errno 1176-blue-stripe/reduced_reva/reference_bench.cpp -o reference_bench
+          g++ -O3 -std=c++17 -march=native -fno-math-errno 1176-blue-stripe/bounded_reva/reduced_bench.cpp -o bounded_bench
+      - name: Independently sweep terminal levels, input pot, matched depths and distortion
+        timeout-minutes: 100
+        env:
+          REVA_TIMING_TABLE: ${{ github.workspace }}/fitted/reva_timing.bin
+        run: |
+          python 1176-blue-stripe/bounded_reva/validate_input_pot.py --reference ./reference_bench --bounded ./bounded_bench --shard ${{ matrix.shard }} --out measurements
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: input-pot-shard-${{ matrix.shard }}
+          path: measurements
+          if-no-files-found: warn
+  aggregate:
+    needs: direct-input-pot
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: input-pot-shard-*
+          path: shards
+      - name: Check paired accuracy and report unmeasurable and failed cases
+        run: |
+          mkdir -p report
+          python - <<'PY'
+          import json,sys,glob
+          from pathlib import Path
+          sys.path.insert(0,'1176-blue-stripe/bounded_reva')
+          from validate_input_pot import decision
+          files=glob.glob('shards/*/input_pot_results.jsonl')
+          rows=[json.loads(line) for p in files for line in Path(p).read_text().splitlines()]
+          expected={'fixed_release':750,'matched_release':120,'c1_connected_audio':2100}
+          summary=decision(rows)
+          report={'expected':expected,'shards_with_rows':len(files),'completed_summaries':len(glob.glob('shards/*/input_pot_summary.json')),'summary':summary,
+                  'complete':all(summary[k]['planned_rows']==v for k,v in expected.items()),
+                  'release_approved':False,'classification':'direct nominal circuit vs bounded candidate, not hardware certification'}
+          Path('report/input_pot_aggregate.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: input-pot-acceptance-summary
+          path: report

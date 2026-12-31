@@ -32,3 +32,18 @@ raw timing state. It is not silently substituted for the C1-open audible
 reference. Default scale=1.0. The VST source adapter retains existing UI
 artwork and controls; the build option is non-release. No VST delivery until
 audio equivalence, timing, factory procedure, CPU, and physical parity pass.
+
+Independent input-pot validation: `validate_input_pot.py` directly tests the
+original nodal circuit and the existing bounded candidate with input rotation
+at 0, 25, 50, 69.0715, 75 and 100%, terminal input at -20, -10, 0, +10 and
++20 dBu, all five ratio switch states and a fixed output position. It
+includes five attack/release combinations per fixed-level fixture, separately
+matched 4 and 10 dB GR endpoint runs (within the tested terminal range), and
+C1-connected harmonic/THD/audio transfer at 20, 100, 1000, 2000, 5000, 10000
+and 20000 Hz, GR on and off. The 20 Hz tests use the slow release position.
+Actual loaded terminal level is independently calibrated to within 0.02 dB;
+source voltage and transformer-stage loading are retained in results.
+Planned paired conditions: 750 fixed release, 120 matched release, 2100 C1-on
+audio. Unreachable depths and failed nonlinear solves are not passes.
+The sweep is a new representative direct validation dimension, not an
+exhaustive 1% input-pot sweep or a claim of hardware parity.
