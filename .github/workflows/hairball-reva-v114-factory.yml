@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 jobs:
   physical-spice:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
       run:
@@ -22,12 +22,12 @@ jobs:
           python circuit/hairball_revA_factory_test.py cal
           python circuit/hairball_revA_meter_noise.py
           python circuit/hairball_revA_factory_test.py release
-      - name: Attack endpoints and complete relay-loaded circuit
+      - name: Complete relay-loaded circuit
         run: |
-          python circuit/hairball_revA_factory_test.py attack
           python circuit/hairball_revA_loaded_recheck.py cal
           python circuit/hairball_revA_loaded_recheck.py release
           python circuit/hairball_revA_loaded_recheck.py attack
+          python circuit/hairball_revA_windowed_release.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

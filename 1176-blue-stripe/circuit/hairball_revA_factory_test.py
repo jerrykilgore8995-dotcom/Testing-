@@ -131,7 +131,7 @@ def setup(args):
 def attack_burst(args):
  setting,release_json=args
  d=json.loads(Path(release_json).read_text());b=Bench();kw=d['kw']|dict(attack=setting,frequency=20000,burst_solver=True)
- amp=d['source_high_peak_v'];start=1.5;dur=1.5014
+ amp=d['source_high_peak_v'];start=1.5;dur=1.501
  # First warm up from power-on equilibrium using full physical rails.
  # No input for 1.5s; exactly 1ms gate at 20kHz, same generator amplitude
  # as the independently calibrated 2kHz sine reference.
@@ -141,9 +141,9 @@ def attack_burst(args):
  # coarse integration then breakpoints at burst. Fixed step <=.5us required
  # during burst; use adaptive 5us max overall and set fine via gate breakpoints.
  # For exact microsecond resolution, generate explicit time breakpoints with PWL input sine.
- tt=np.arange(0,.00100001,.25e-6);v=amp*np.sin(2*np.pi*20000*tt)
+ tt=np.linspace(0,.001,4001);v=amp*np.sin(2*np.pi*20000*tt);v[0]=v[-1]=0.
  points=' '.join(f'{start+x:.9f} {y:.10g}' for x,y in zip(tt,v))
- sig=f'VIN SRC 0 PWL(0 0 {start-1e-9} 0 {points} {start+.001000001} 0 {dur} 0)'
+ sig=f'VIN SRC 0 PWL(0 0 {points})'
  t,y=b.run(kw,amp,dur,sig,dt=25e-6,nodes=['blue','inp','cv','xgr.gate','v30','vn10'])
  mask=(t>=start)&(t<=start+.001);tt=t[mask]-start;vv=y['blue'][mask];ts=np.arange(1,4000)*.25e-6
  v=np.interp(ts,tt,vv)
@@ -151,7 +151,7 @@ def attack_burst(args):
  from scipy.signal import find_peaks
  ab=np.abs(v);p,_=find_peaks(ab,distance=60)
  p=p[(ts[p]<.001)&(ab[p]>.01)]
- first=p[np.argmax(ab[p[:min(4,len(p))]])] if len(p) else 0
+ first=p[0] if len(p) else 0
  last=p[p>=first][np.argmin(ab[p[p>=first]])] if len(p) else 0
  ref=.775*10**(d['compressed_high_dbu']/20)*math.sqrt(2)
  result=dict(attack=setting,release=0,burst_reference_2khz_peak_v=ref,peak_first_v=float(ab[first]),minimum_peak_v=float(ab[last]),peak_to_minimum_us=float((ts[last]-ts[first])*1e6),min_vs_ref_db=20*math.log10(max(ab[last],1e-20)/ref),peaks=[(float(ts[i]*1e6),float(ab[i])) for i in p],max_actual_step_us=float(np.max(np.diff(tt))*1e6))

@@ -1,0 +1,16 @@
+{
+  "kw": {
+    "frequency": 2000,
+    "ratio": 20,
+    "gr": true,
+    "bias": 0.2920814208888277,
+    "attack": 1,
+    "release": 0,
+    "output": 0.07810513096355426,
+    "rotation": 0.8893860075214736
+  },
+  "source_high_peak_v": 0.6836719348893538,
+  "compressed_high_dbu": 0.016323423324768882,
+  "ref_dbu": 10.016323423324769,
+  "trial_error_db": 0.012492540212406311
+}

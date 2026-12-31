@@ -1,0 +1,32 @@
+{
+  "release": 1,
+  "attack": 1,
+  "hold_s": 1.0,
+  "kw": {
+    "frequency": 2000,
+    "ratio": 20,
+    "gr": true,
+    "bias": 0.2920814208888277,
+    "attack": 1,
+    "release": 1,
+    "output": 0.07989976526824139,
+    "rotation": 0.8872294648498884
+  },
+  "source_high_peak_v": 0.6840377196338522,
+  "high_input_dbu": -10.020386562731986,
+  "low_input_dbu": -30.038486485390116,
+  "uncompressed_ref_dbu": 10.015103379294333,
+  "compressed_high_dbu": -0.010789882686302129,
+  "actual_gr_db": 10.025893261980634,
+  "release_63_final_ms": 1245.7500000000002,
+  "final_output_dbu": -9.927929331512907,
+  "cv_high": -1.462166608637788,
+  "gate_high": -1.4637242298263131,
+  "cv_final": -1.5160979996630366,
+  "gate_final": -1.514007236013326,
+  "rails_high": [
+    29.50505986828646,
+    -9.847298908354453
+  ],
+  "depth_matched": true
+}

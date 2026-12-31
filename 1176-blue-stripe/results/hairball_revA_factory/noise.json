@@ -1,0 +1,9 @@
+{
+  "output_noise_rms_v": 0.00010265670525606183,
+  "output_noise_dbu": -77.5582876188383,
+  "band_hz": [
+    20,
+    20000
+  ],
+  "note": "Bias-point SPICE noise, not transient stochastic injection; meters/rails calibrated approximations."
+}
