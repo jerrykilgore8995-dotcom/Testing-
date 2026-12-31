@@ -1,0 +1,92 @@
+[
+  {
+    "profile": "previous",
+    "vds_v": 15,
+    "vgs_v": 0,
+    "ciss_pf": 5.297216811240048,
+    "crss_pf": 0.7319103431188264,
+    "cgs_effective_pf": 4.565306468121221,
+    "external_c6_pf": 6.8
+  },
+  {
+    "profile": "previous",
+    "vds_v": 0,
+    "vgs_v": -2.0047,
+    "ciss_pf": 3.8424267355838326,
+    "crss_pf": 1.7871752258918183,
+    "cgs_effective_pf": 2.055251509692014,
+    "external_c6_pf": 6.8
+  },
+  {
+    "profile": "previous",
+    "vds_v": 0,
+    "vgs_v": -1.8948,
+    "ciss_pf": 3.92960437466159,
+    "crss_pf": 1.8277525999787652,
+    "cgs_effective_pf": 2.101851774682825,
+    "external_c6_pf": 6.8
+  },
+  {
+    "profile": "previous",
+    "vds_v": 0,
+    "vgs_v": -1.5,
+    "ciss_pf": 4.299999999197062,
+    "crss_pf": 2.0001540016573616,
+    "cgs_effective_pf": 2.2998459975397,
+    "external_c6_pf": 6.8
+  },
+  {
+    "profile": "previous",
+    "vds_v": 0,
+    "vgs_v": -1,
+    "ciss_pf": 4.9652123137970845,
+    "crss_pf": 2.3097563638318417,
+    "cgs_effective_pf": 2.655455949965243,
+    "external_c6_pf": 6.8
+  },
+  {
+    "profile": "ctc023_capacitance",
+    "vds_v": 15,
+    "vgs_v": 0,
+    "ciss_pf": 5.215103136053828,
+    "crss_pf": 1.654261337971488,
+    "cgs_effective_pf": 3.5608417980823397,
+    "external_c6_pf": 6.8
+  },
+  {
+    "profile": "ctc023_capacitance",
+    "vds_v": 0,
+    "vgs_v": -2.0047,
+    "ciss_pf": 5.84138381457808,
+    "crss_pf": 2.92069190728904,
+    "cgs_effective_pf": 2.92069190728904,
+    "external_c6_pf": 6.8
+  },
+  {
+    "profile": "ctc023_capacitance",
+    "vds_v": 0,
+    "vgs_v": -1.8948,
+    "ciss_pf": 5.895676103160798,
+    "crss_pf": 2.9478380515803986,
+    "cgs_effective_pf": 2.9478380515803995,
+    "external_c6_pf": 6.8
+  },
+  {
+    "profile": "ctc023_capacitance",
+    "vds_v": 0,
+    "vgs_v": -1.5,
+    "ciss_pf": 6.103982752018605,
+    "crss_pf": 3.051991376009303,
+    "cgs_effective_pf": 3.051991376009302,
+    "external_c6_pf": 6.8
+  },
+  {
+    "profile": "ctc023_capacitance",
+    "vds_v": 0,
+    "vgs_v": -1,
+    "ciss_pf": 6.402494250837491,
+    "crss_pf": 3.2012471254187456,
+    "cgs_effective_pf": 3.2012471254187456,
+    "external_c6_pf": 6.8
+  }
+]
