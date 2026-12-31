@@ -27,6 +27,43 @@ public:
         ready = false;
     }
 
+    // Reference fallback: pivot each numeric factorization. Unlike the cached
+    // sparse plan, this is robust when a nonlinear device changes topology.
+    // Diagnostic/offline only; no real-time allocation guarantee.
+    bool solveRaw() {
+        if (ready) return false;
+        std::vector<double> scale(size,0);
+        for(int i=0;i<size;++i) for(int j=0;j<size;++j) scale[i]=std::max(scale[i],std::abs(dense[i*size+j]));
+        for(int k=0;k<size;++k) {
+            int pivot=-1;double best=0;
+            for(int i=k;i<size;++i) {
+                const double a=std::abs(dense[i*size+k]);
+                const double weight=a/std::max(1e-30,scale[i]);
+                if(weight>best) {best=weight;pivot=i;}
+            }
+            if(pivot<0 || std::abs(dense[pivot*size+k])<1e-22 || !std::isfinite(best)) return false;
+            if(pivot!=k) {
+                for(int j=k;j<size;++j)std::swap(dense[k*size+j],dense[pivot*size+j]);
+                std::swap(rhs[k],rhs[pivot]);std::swap(scale[k],scale[pivot]);
+            }
+            const double inv=1/dense[k*size+k];
+            for(int i=k+1;i<size;++i) {
+                double a=dense[i*size+k];if(a==0)continue;
+                const double f=a*inv;
+                dense[i*size+k]=0;
+                for(int j=k+1;j<size;++j) {
+                    const double u=dense[k*size+j];if(u!=0)dense[i*size+j]-=f*u;
+                }
+                rhs[i]-=f*rhs[k];
+            }
+        }
+        for(int i=size-1;i>=0;--i) {
+            double b=rhs[i];for(int j=i+1;j<size;++j)b-=dense[i*size+j]*x[j];
+            x[i]=b/dense[i*size+i];if(!std::isfinite(x[i]))return false;
+        }
+        return true;
+    }
+
     void add(int row, int column, double value) {
         if (row < 0 || column < 0) return;
         const int offset = row * size + column;
