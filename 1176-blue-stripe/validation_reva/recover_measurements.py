@@ -14,7 +14,7 @@ class BoundedMeasure(m.Measure):
         import numpy as np
         remaining=self.deadline-time.monotonic()
         if remaining<1:raise TimeoutError('recovery job deadline reached')
-        cmd=[self.bench,str(self.ratio),str(a/100),str(r/100),str(level),str(sr),str(self.rotation),str(self.output_rotation),test,str(active),str(f),str(amp)]
+        cmd=[self.bench,str(mode),str(self.ratio),str(a/100),str(r/100),str(level),str(sr),str(self.rotation),str(self.output_rotation),test,str(active),str(f),str(amp)]
         timeout=min(180.,remaining)
         p=subprocess.run(cmd,capture_output=True,text=True,timeout=timeout)
         if p.returncode:raise RuntimeError(f'{cmd[1:]}: {p.returncode} {p.stderr[-1000:]}')
