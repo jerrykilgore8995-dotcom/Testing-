@@ -79,7 +79,7 @@ class Solver {
  Plan scratch;std::array<Plan,10> plans;std::array<bool,10> planValid{};Plan* active=&scratch;bool plansReady=false;
  double rate=0,alpha=0,mainsPhase=0,mainsCos=1;double prevInput=0,prevD=0,prevD2=0,cor=0,pwr=0;
  bool dc=true, buildJac=true; int age=0;
- int iterations=0,failures=0,retries=0;std::array<double,20> ctrlG{};
+ int iterations=0,failures=0,retries=0;std::array<double,21> ctrlG{};
  inline double& A(int r,int c){return jac[r*N+c];}
  inline double V(int a,int b) const{return x[a]-x[b];}
  template<bool U> inline void mat(int r,int c,double y){if constexpr(U){if(r&&c)A(r,c)+=y;}}
@@ -104,7 +104,11 @@ class Solver {
        case Kind::EXLOSS:{
          double z=std::abs(v)+p[1],r=std::sqrt(z);
          scalar<U>(a,b,p[0]*v/r,p[0]*(1/r-.5*std::abs(v)/(z*r)));break;}
-       case Kind::RV:{double z=1-p[1]*std::abs(v);scalar<U>(a,b,v/p[0]*(1/z-1),((1/(z*z))-1)/p[0]);break;}
+       case Kind::RV:{double z=1-p[1]*std::abs(v);double conductance=1/p[0];
+#ifdef REVA_HAIRBALL_V114
+         if constexpr(a==detNode&&b==attackWiperNode)conductance=ctrlG[20];
+#endif
+         scalar<U>(a,b,v*conductance*(1/z-1),((1/(z*z))-1)*conductance);break;}
        case Kind::C:case Kind::CQ:{double q=p[0]*(v+p[1]*v*v+p[2]*v*v*v),g=p[0]*(1+2*p[1]*v+3*p[2]*v*v);D2 z=dyn({q,g,0},id,0);scalar<U>(a,b,z.v,pattern?1:z.a);break;}
        case Kind::ACV:case Kind::V:case Kind::E:case Kind::L:{
          cur(a,b,x[c]);mat<U>(a,c,1);mat<U>(b,c,-1);
@@ -280,7 +284,7 @@ class Solver {
    const double series=std::max(.01,600*(k-1)/(k+1));
    const double shunt=std::min(1e12,1200*k/std::max(k*k-1,1e-12));
    ctrlG[1]=ctrlG[18]=1/series;ctrlG[2]=1/shunt;
-   ctrlG[19]=1/std::max(.001,2000*calibratedBias);
+   ctrlG[19]=1/std::max(.001,2000*calibratedBias);ctrlG[20]=1/attackShunt;
 #else
    ctrlG[1]=1/track(1-input,315000,6000);ctrlG[2]=1/track(input,35000,80);
 #endif
@@ -338,9 +342,13 @@ class Solver {
  }
  double cv()const{return x[cvNode];}
 #ifdef REVA_HAIRBALL_V114
+ // Instrumentation only: keep physical capacitor/inductor charges and
+ // current continuity when changing the transient observation step size.
+ void instrumentRate(double sr){rate=sr;alpha=2*sr;age=0;prevD=prevD2=cor=pwr=0;last=last2=x;}
  double gate()const{return x[gateNode];}
  double inputVolts()const{return x[inputNode];}
  double meterVolts()const{return x[meterPlusNode]-x[meterMinusNode];}
+ void setAttackShunt(double r){ctrlG[20]=1/r;age=0;}
  void setBias(double b){ctrlG[19]=1/std::max(.001,2000*b);age=0;}
 #endif
  double nodeVoltage(int i)const{return x[i];}

@@ -19,6 +19,7 @@ if hairball:
     hb_prepare(hb_selected)
     hb_cal=json.loads((P/'results'/'hairball_revA_loaded'/'qbias.json').read_text())
     hb_setup=json.loads((P/'results'/'hairball_revA_loaded'/'setup_0_1.json').read_text())['kw']
+    if hb_selected:hb_setup.update(meter_null=.435188293,meter_zero=.700596749,meter_tracking=441.893846)
     assert physical and runtime, 'Hairball export uses complete loaded physical circuit'
 if selected:
     if board!='factory_125' or physical or 'esr' not in sys.argv[3:]:
@@ -93,7 +94,7 @@ def flatten(seq,prefix='',ports={},par={}):
             flatten(body,name+'.',{k.upper():(n(v),list(nodes.keys()))[1][n(v)] for k,v in zip(ports2,p[1:k-1])},pa|params(' '.join(p[k+1:])))
         elif kind=='R':
             var={'XATT.R1A':1,'XATT.R1B':2,'R23A':3,'R23B':4,'XDET.R55A':5,'XDET.R55B':6,'XDET.R56A':7,'XDET.R56B':8,'RSCINPUT':17}
-            if hairball:var.update({'XATT.R1C':18,'XDET.R59':19})
+            if hairball:var.update({'XATT.R1C':18,'XDET.R59':19,'XDET.R54':20})
             for j,rr in enumerate((4,8,12,20)):
                 var[f'RSW_A{rr}']=9+j;var[f'RSW_B{rr}']=13+j
             add('R',[n(p[1]),n(p[2])],[val(p[3],par),var.get(name,0) if runtime else 0],name)
@@ -171,8 +172,8 @@ for b in branch:
     except ValueError:x.append(0)
 def ar(a):return '{'+','.join(f'{v:.17g}' if isinstance(v,(int,float,np.float64)) else str(v) for v in a)+'}'
 header=P/'realtime'/('netlist_hairball_v114.hpp' if hairball else 'netlist_factory125_selected_fd333.hpp' if selected else 'netlist_generated.hpp')
-header.write_text('// stage 10 generated from '+board+(' selected FD333 upper-bound leakage experimental' if selected else '')+' passive='+str(components)+' ratio '+str(ratio)+(' physical rails' if physical else ' nominal rails')+'\n'+f'constexpr bool runtimeControls={str(runtime).lower()}; constexpr double initialInput={r["rotation"]:.17g},initialOutput={r["output_rotation"]:.17g}; constexpr int initialRatio={ratio}; constexpr int N={N}; constexpr int Nnode={len(nodes)}; constexpr int outNode={nodes["BLUE"]}; constexpr int cvNode={nodes["CV"]}; constexpr int inputBranch={len(nodes)+branch["VIN"]};\n'+
-    (f'constexpr int gateNode={nodes["XGR.GATE"]},inputNode={nodes["INP"]},meterPlusNode={nodes["XMETER.MP"]},meterMinusNode={nodes["XMETER.MN"]}; constexpr double calibratedBias={bias:.17g},releaseTrack={4.8e6 if hb_selected else 5e6:.17g};\n' if hairball else '')+'static const double dcInitial[N]='+ar(x)+';\nstatic const char* names[N]={'+','.join('"'+n+'"' for n in [*nodes,*branch])+'};\nstatic const double curve[][2]={'+','.join(ar(v) for v in pwl)+'};\n'+
+header.write_text('// stage 10 generated from '+board+(' selected C22/R54/R56 and meter trims' if hairball and hb_selected else '')+(' selected FD333 upper-bound leakage experimental' if selected else '')+' passive='+str(components)+' ratio '+str(ratio)+(' physical rails' if physical else ' nominal rails')+'\n'+f'constexpr bool runtimeControls={str(runtime).lower()}; constexpr double initialInput={r["rotation"]:.17g},initialOutput={r["output_rotation"]:.17g}; constexpr int initialRatio={ratio}; constexpr int N={N}; constexpr int Nnode={len(nodes)}; constexpr int outNode={nodes["BLUE"]}; constexpr int cvNode={nodes["CV"]}; constexpr int inputBranch={len(nodes)+branch["VIN"]};\n'+
+    (f'constexpr int gateNode={nodes["XGR.GATE"]},inputNode={nodes["INP"]},meterPlusNode={nodes["XMETER.MP"]},meterMinusNode={nodes["XMETER.MN"]},detNode={nodes["XDET.DET"]},attackWiperNode={nodes["XDET.ATW"]}; constexpr double calibratedBias={bias:.17g},releaseTrack={4.7e6 if hb_selected else 5e6:.17g},attackShunt={1140. if hb_selected else 1200.:.17g};\n' if hairball else '')+'static const double dcInitial[N]='+ar(x)+';\nstatic const char* names[N]={'+','.join('"'+n+'"' for n in [*nodes,*branch])+'};\nstatic const double curve[][2]={'+','.join(ar(v) for v in pwl)+'};\n'+
     'static constexpr Device devices[]={\n'+',\n'.join('{Kind::'+k+','+ar([ix(a) for a in ns])+','+ar(v)+'}' for k,ns,v,name in dev)+'\n};\n')
 print('export',N,'unknowns',len(dev),'devices',len(pwl),'PWL points','bias',bias)
 if 'no-reference' in sys.argv[3:]:sys.exit(0)

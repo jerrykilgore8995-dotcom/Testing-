@@ -9,10 +9,10 @@ SRC='hairball_revA_v114_nominal.lib'
 LIB='hairball_revA_v114_physical.lib'
 MODEL='hairball_revA_v114_devices.lib'
 SEL_LIB='hairball_revA_v114_selected_physical.lib'
-# Selected-in-tolerance build: C22 10% low, R54 5% low, 5M release track 4% low.
+# Selected-in-tolerance build: C22 10% low, R54 5% low, 5M release track 6% low.
 SELECTED_C22=.198e-6
 SELECTED_R54=1140.
-SELECTED_R56=4.8e6
+SELECTED_R56=4.7e6
 # Three-deck 600-ohm T-pad; mechanical taper not published. Fraction specifies
 # 0..80 dB ideal electrical attenuation, not angular knob calibration.
 def pad(u):
@@ -46,7 +46,7 @@ R1C MID PRI {RSER}
 .ends HB_TPAD'''.strip())
     raw='\n\n'.join(blocks)+'\n'
     if selected:
-        raw=raw.replace('C22 CV GND .22u','C22 CV GND .198u').replace('R54 DET ATW 1.2k','R54 DET ATW 1140').replace('5Meg*REL','4.8Meg*REL').replace('5Meg*(1-REL)','4.8Meg*(1-REL)')
+        raw=raw.replace('C22 CV GND .22u','C22 CV GND .198u').replace('R54 DET ATW 1.2k','R54 DET ATW 1140').replace('5Meg*REL','4.7Meg*REL').replace('5Meg*(1-REL)','4.7Meg*(1-REL)')
     if not selected:(SP/SRC).write_text(raw)
     # Use existing passive model family with the schematic's exact nominal C/R.
     def val(s):
