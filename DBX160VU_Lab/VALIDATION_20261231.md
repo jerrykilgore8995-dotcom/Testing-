@@ -1,0 +1,16 @@
+# dbx 200 / 208 validation (2026-12-31)
+Isolated branch only; no production plugin change.
+
+## dbx 200
+Original schematic 110057 rev07: https://gyraf.dk/schematics/Dbx202.pdf (figure 11).
+160/161 application: https://adn.harmanpro.com/product_documents/documents/604_1324058562/160-161%20Owners%20Manual_original.pdf and https://civade.com/AudioPro/DBX/160-161-162%20Schematic.pdf.
+Use Philips BC109C and BC179B from KiCad BJT model archive; National 2N3687 as closest KE3687-family device. Identical parameters in the two matched BJT pairs. R1 selected at 28.3015k to null input DC; R2/R13 2.2k assumed (selected values not published); optional R10/R11 not fitted. 160 application R25 22ohm, R27 50k, R28 300k, R26 100k, R32 100k and C14 22p. Fixed-control fixture R30/R48 200ohm. Factory external Q7 regulator represented by 7.5V rail; no claim of full compressor or device noise measurement.
+At +4dBu/100Hz unity: 0.0097105% before trim and 0.0013418% after; K2 -101.144dBc (trim 50.861% of travel). At +4dBu 1kHz unity 0.0029758%. Run 52974507182 job 164018306267. Independent ideal virtual-earth I/V repeat 52974615837 job 164018676059: 0.0013359% 100Hz.
+Port run 52975109316: Zin 5.024ohm, Zout 2.482Mohm, intrinsic FR deviation 0.00181dB 20Hz-20kHz, phase -0.00905deg rel 1k, integrated noise 364.90pArms, CV feedthrough 51.52nA/V at external driver.
+No original standalone dbx 200 datasheet numerical limits located. The 160VU published complete-compressor distortion is not a standalone gain-cell comparison. Full compressor application and Q7 selected regulator still require independent validation.
+
+## dbx 208
+User supplied 208 drawing. CA3083 NPN parameters from Intersil MM9710 rev 3-13-97 (https://electronicsandbooks.com/edt/manual/Electronic%20Component%20Databook%20Datasheet/Brand/Intersil%20%28Harris%201999%2C%20Intersil%2C%20Renesas%202016%29/Datasheet/mm9710%20c20141119%20%5B6%5D.pdf); TI LM301 seven-terminal macro as reproduced at https://www.wareko.jp/blog/solving-low-resolution-problem-of-latest-version-of-ltspice-by-setting-properties; BC550B vendor model from same BJT archive. Manufacturer CA3083 model has limitations on reverse operation, breakdown and temperature and does not include substrate junctions.
+208 applied as 209 surrogate by user request. Application 23.2k input resistance, 909k bias, 22uF timing, R36 input trim, R37 1.5Mohm. C1 read as 15p initially; 5p variant tested separately due ambiguous scanned marking.
+DC low-level parity trim 8.4839k (proxy for factory AC compensation waveform procedure); not certified factory calibration. 208 AC log law -5.97143mV/dB from -20dB to 0dB at 100Hz, 0.476% slope error vs nominal 6mV/dB. At 0dB, 100Hz/1kHz/5kHz output -75.9377/-75.9408/-75.9259mV. 1/10/20/30dB step attack 31.56/15.51/6.57/2.77ms; release after 10/20/30dB steps 123.22/125.07/125.71dB/s. Run 52974918268.
+Important unresolved deviation: AC -60dB level output +124.09mV instead of approximately +284mV extrapolated from log law, associated with LM301 low-current oscillation; DC test alone is not enough. Do not approve this model across the full dynamic range or merge to production. 20dB attack is 31.4% slower than factory 160VU 5ms specification (complete compressor). 
