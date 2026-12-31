@@ -3,7 +3,11 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <BinaryData.h>
+#ifdef REVA_BOUNDED_MODEL
+#include "../bounded_reva/reduced_core.hpp"
+#else
 #include "native_mna.hpp"
+#endif
 #include "oversampling.hpp"
 #include <atomic>
 #include <memory>
@@ -13,21 +17,23 @@ class Processor final : public juce::AudioProcessor {
 public:
  juce::AudioProcessorValueTreeState apvts;
  std::unique_ptr<Core> core;std::unique_ptr<OS> dsp;
- std::atomic<float> meterDb{0},vuDb{-20};std::atomic<int> unresolved{0};
+ std::atomic<float> meterDb{0},vuDb{-20};
+ double meterSmooth=0;bool lastNoise=true;std::atomic<int> unresolved{0};
  float last[7]={-1,-1,-1,-1,-1,-1,-1};int activeOS=2;
  // -18dBFS = +4dBu at the nominal matched 600-ohm input.
  static constexpr double fsVolts=.775*1.4142135623730951*12.589254117941675;
  static juce::AudioProcessorValueTreeState::ParameterLayout layout(){
    using F=juce::AudioParameterFloat;using C=juce::AudioParameterChoice;using B=juce::AudioParameterBool;
    juce::AudioProcessorValueTreeState::ParameterLayout l;
-   l.add(std::make_unique<F>(juce::ParameterID{"input",1},"Input",juce::NormalisableRange<float>(0,1),.5681116f));
-   l.add(std::make_unique<F>(juce::ParameterID{"output",1},"Output",juce::NormalisableRange<float>(0,1),.2603909f));
+   l.add(std::make_unique<F>(juce::ParameterID{"input",1},"Input",juce::NormalisableRange<float>(0,1),float(native1176::initialInput)));
+   l.add(std::make_unique<F>(juce::ParameterID{"output",1},"Output",juce::NormalisableRange<float>(0,1),float(native1176::initialOutput)));
    l.add(std::make_unique<F>(juce::ParameterID{"attack",1},"Attack",juce::NormalisableRange<float>(0,1),1.f));
    l.add(std::make_unique<F>(juce::ParameterID{"release",1},"Release",juce::NormalisableRange<float>(0,1),1.f));
    l.add(std::make_unique<C>(juce::ParameterID{"ratio",1},"Ratio",juce::StringArray{"20","12","8","4","All"},3));
    l.add(std::make_unique<C>(juce::ParameterID{"meter",1},"Meter",juce::StringArray{"GR","+8","+4","Off"},0));
    l.add(std::make_unique<B>(juce::ParameterID{"gr",1},"Gain reduction",true));
    l.add(std::make_unique<C>(juce::ParameterID{"os",1},"Oversampling (next prepare)",juce::StringArray{"2x","4x"},0));
+   l.add(std::make_unique<B>(juce::ParameterID{"noise",1},"Circuit noise",true));
    return l;
  }
  Processor():juce::AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::mono(),true).withOutput("Output",juce::AudioChannelSet::mono(),true)),apvts(*this,nullptr,"Parameters",layout()){}
@@ -41,7 +47,10 @@ public:
    activeOS=val("os")>.5f?4:2;core=std::make_unique<Core>(rate*activeOS);dsp=std::make_unique<OS>(*core,activeOS);
    const int r[]={20,12,8,4,4};int index=juce::jlimit(0,4,int(val("ratio")));
    if(!core->prepareSwitchPlans(val("input"),val("output"),val("attack"),1.-val("release"),r[index],val("gr")>.5,index==4))unresolved.fetch_add(1);
-   setLatencySamples(OS::latency(activeOS));std::fill(std::begin(last),std::end(last),-1.f);
+   #if defined(REVA_HAIRBALL_V114) || defined(REVA_BOUNDED_MODEL)
+   lastNoise=val("noise")>.5f;core->enableNoise(lastNoise);
+#endif
+   meterSmooth=0;setLatencySamples(OS::latency(activeOS));std::fill(std::begin(last),std::end(last),-1.f);
  }
  void releaseResources()override{dsp.reset();core.reset();}
  void processBlock(juce::AudioBuffer<float>& audio,juce::MidiBuffer&)override{
@@ -53,17 +62,30 @@ public:
      std::copy(values,values+7,last);
    }
    auto* x=audio.getWritePointer(0);double energy=0;
+#if defined(REVA_HAIRBALL_V114) || defined(REVA_BOUNDED_MODEL)
+   bool noise=val("noise")>.5f;if(noise!=lastNoise){core->enableNoise(noise);lastNoise=noise;}
+   const double coeff=1.-std::exp(-1./(.065*getSampleRate()));
+#endif
    for(int i=0;i<audio.getNumSamples();++i){
       // The real input source has Thevenin amplitude twice matched terminal volts.
       double y=dsp->process(2*fsVolts*x[i]);energy+=y*y;x[i]=float(y/fsVolts);
+#if defined(REVA_HAIRBALL_V114) || defined(REVA_BOUNDED_MODEL)
+      // Actual bridge current, with a mechanical VU response; tracking is
+      // a nominal trim and is not claimed as hardware-calibrated.
+      meterSmooth+=coeff*(core->meterVolts()-meterSmooth);
+#endif
    }
    unresolved.store(core->fails());
    double rms=std::sqrt(energy/std::max(1,audio.getNumSamples()));
    vuDb.store(float(20*std::log10(std::max(rms/.775,1e-12))));
    // Development meter proxy from the physical gain-cell divider. The actual
    // historical GR-meter bridge and ballistics are not yet ported/validated.
+#if defined(REVA_HAIRBALL_V114) || defined(REVA_BOUNDED_MODEL)
+   meterDb.store(float(20*std::log10(std::max(1.e-6,meterSmooth/(3900.*9.927236447904545e-5)))));
+#else
    auto q=reva::channel(.001,core->cv(),0,reva::onsemi_region);
    double g=std::max(0.,q.d_drain);meterDb.store(float(-20*std::log10(1+27000*g)));
+#endif
  }
  void getStateInformation(juce::MemoryBlock& b)override{auto xml=apvts.copyState().createXml();copyXmlToBinary(*xml,b);}
  void setStateInformation(const void* d,int n)override{if(auto xml=getXmlFromBinary(d,n))if(xml->hasTagName(apvts.state.getType()))apvts.replaceState(juce::ValueTree::fromXml(*xml));}
@@ -116,8 +138,8 @@ public:
    }
  }
  void mouseDown(const juce::MouseEvent& e)override{
-   if(!e.mods.isPopupMenu()){if(juce::Rectangle<int>(548,79,35,23).contains(e.getPosition()))setParam("gr",p.val("gr")>.5f?0.f:1.f);return;}juce::PopupMenu menu;menu.addItem(1,"2x oversampling (next prepare)",true,p.val("os")==0);menu.addItem(2,"4x oversampling (next prepare)",true,p.val("os")>0);menu.addSeparator();menu.addItem(3,"Gain reduction enabled",true,p.val("gr")>.5f);
-   menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe=juce::Component::SafePointer<Editor>(this)](int r){if(!safe)return;if(r==1||r==2)safe->setParam("os",float(r-1));if(r==3)safe->setParam("gr",safe->p.val("gr")>.5f?0.f:1.f);});
+   if(!e.mods.isPopupMenu()){if(juce::Rectangle<int>(548,79,35,23).contains(e.getPosition()))setParam("gr",p.val("gr")>.5f?0.f:1.f);return;}juce::PopupMenu menu;menu.addItem(1,"2x oversampling (next prepare)",true,p.val("os")==0);menu.addItem(2,"4x oversampling (next prepare)",true,p.val("os")>0);menu.addSeparator();menu.addItem(3,"Gain reduction enabled",true,p.val("gr")>.5f);menu.addItem(4,"Circuit noise",true,p.val("noise")>.5f);
+   menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe=juce::Component::SafePointer<Editor>(this)](int r){if(!safe)return;if(r==1||r==2)safe->setParam("os",float(r-1));if(r==3)safe->setParam("gr",safe->p.val("gr")>.5f?0.f:1.f);if(r==4)safe->setParam("noise",safe->p.val("noise")>.5f?0.f:1.f);});
  }
 };
 juce::AudioProcessorEditor* Processor::createEditor(){return new Editor(*this);}

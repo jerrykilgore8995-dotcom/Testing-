@@ -1,0 +1,170 @@
+name: Rev A bounded core - independent measurement and CPU acceptance
+on:
+  push:
+    branches: [1176-reva-reduced-20shard-validation]
+    paths:
+      - '1176-blue-stripe/bounded_reva/**'
+      - '.github/workflows/reva-bounded-core-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 52948467534
+          pattern: split-targets-shard-*
+          path: reference
+      - name: Fit C1-open timing only and instantiate all 20,453,005 grid predictions
+        timeout-minutes: 20
+        run: |
+          mkdir -p fitted
+          python 1176-blue-stripe/bounded_reva/prepare_data.py --reference reference --output measured
+          python 1176-blue-stripe/bounded_reva/fit_control.py --data measured --out fitted/control_fit.hpp
+          python 1176-blue-stripe/bounded_reva/make_dense_timing.py --data measured --out fitted/reva_timing.bin
+      - name: Independently calibrate C1-connected analog gain transfer
+        timeout-minutes: 25
+        run: |
+          g++ -O3 -std=c++17 -march=native -fno-math-errno 1176-blue-stripe/bounded_reva/calibrate_audio.cpp -o calibrate_audio
+          python 1176-blue-stripe/bounded_reva/fit_audio_transfer.py --reference reference --control fitted/control_fit.npz --bench ./calibrate_audio --output fitted/audio_transfer_fit.hpp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bounded-fitted-tables
+          path: fitted
+          if-no-files-found: error
+  measurements:
+    needs: fit
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy
+      - uses: actions/download-artifact@v4
+        with:
+          name: bounded-fitted-tables
+          path: fitted
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 52948467534
+          name: split-targets-shard-${{ matrix.shard }}
+          path: reference
+      - name: Build actual bounded DSP core
+        run: |
+          cp fitted/*hpp 1176-blue-stripe/bounded_reva/
+          g++ -O3 -std=c++17 -march=native -fno-math-errno 1176-blue-stripe/bounded_reva/reduced_bench.cpp -o bounded_bench
+      - name: Validate every available C1-open direct timing and C1-connected audio reference
+        timeout-minutes: 80
+        env:
+          REVA_TIMING_TABLE: ${{ github.workspace }}/fitted/reva_timing.bin
+        run: python 1176-blue-stripe/bounded_reva/validate_reduced.py --prior reference --out validation --bench ./bounded_bench --shard ${{ matrix.shard }}
+      - name: Factory endpoint test at calibrated load and 10 dB GR
+        if: matrix.shard == 12
+        env:
+          REVA_TIMING_TABLE: ${{ github.workspace }}/fitted/reva_timing.bin
+        run: |
+          pip install scipy
+          python 1176-blue-stripe/bounded_reva/factory_candidate.py --bench ./bounded_bench --out validation
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bounded-validation-shard-${{ matrix.shard }}
+          path: validation
+          if-no-files-found: warn
+  cpu:
+    needs: fit
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/download-artifact@v4
+        with:
+          name: bounded-fitted-tables
+          path: fitted
+      - name: Compile native Windows x64 DSP benchmark
+        shell: pwsh
+        run: |
+          Copy-Item fitted\*.hpp 1176-blue-stripe\bounded_reva\
+          cl /nologo /std:c++17 /O2 /fp:precise /arch:AVX2 /bigobj /EHsc 1176-blue-stripe\bounded_reva\reduced_performance.cpp /Fe:bounded_performance.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Real-time test all ratios, both rates, noise on
+        shell: pwsh
+        run: |
+          $env:REVA_TIMING_TABLE=(Resolve-Path fitted\reva_timing.bin).Path
+          New-Item -ItemType Directory -Force cpu | Out-Null
+          foreach ($ratio in 4,8,12,20,0) {
+            foreach ($os in 2,4) {
+              foreach ($freq in 100,2000,10000) {
+                foreach ($level in -10,10,20) {
+                  & .\bounded_performance.exe $os $ratio 96 2 $freq 1 $level 12 1 | Tee-Object -FilePath cpu\performance.jsonl -Append
+                }
+              }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bounded-windows-cpu
+          path: cpu
+  aggregate:
+    needs: [fit,measurements,cpu]
+    if: always()
+    runs-on: ubuntu-latest
+    outputs:
+      release_ok: ${{ steps.gate.outputs.release_ok }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: results
+      - id: gate
+        run: |
+          python - <<'PY'
+          import json,glob,os
+          fits=glob.glob('results/bounded-fitted-tables/grid_validation.json')
+          grid=json.load(open(fits[0])) if fits else {}
+          ss=[json.load(open(p)) for p in glob.glob('results/bounded-validation-shard-*/bounded_acceptance.json')]
+          cpu=[]
+          for path in glob.glob('results/bounded-windows-cpu/performance.jsonl'):
+              for line in open(path,encoding='utf-8-sig'):
+                  try:cpu.append(json.loads(line))
+                  except Exception:pass
+          q=glob.glob('results/bounded-fitted-tables/audio_transfer_calibration.json')
+          calibration=json.load(open(q[0])) if q else {}
+          out={'grid':grid,'measured_shards':len(ss),'direct_timing_cases':sum(s['timing_direct_cases'] for s in ss),'direct_audio_cases':sum(s['audio_direct_cases'] for s in ss),'direct_timing_passed_shards':sum(s['all_timing_pass'] and not s['timing_errors'] for s in ss),'direct_audio_passed_shards':sum(s['all_audio_pass'] and not s['audio_errors'] for s in ss),'cpu_cases':len(cpu),'cpu_passed_cases':sum(r.get('over_11_6_ms')==0 and r.get('solver_failures')==0 for r in cpu),'static_audio_calibration_points':calibration.get('calibration_points'), 'static_audio_calibrated':calibration.get('successful_within_1_percent')}
+          # Full grid predictions are not direct reference measurements.
+          # Factory audible timing, physical PSU/noise parity, and complete
+          # measured validation must be proven, not assumed from a successful run.
+          fac=glob.glob('results/bounded-validation-shard-12/factory_validation.json')
+          out['factory_audio_timing_validated']=bool(fac and json.load(open(fac[0])).get('default_factory_validated'))
+          out['physical_component_parity_validated']=False
+          out['release_ok']=False
+          open('bounded_release_gate.json','w').write(json.dumps(out,indent=2)+'\n')
+          print(json.dumps(out,indent=2))
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('release_ok=false\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bounded-release-gate
+          path: bounded_release_gate.json
