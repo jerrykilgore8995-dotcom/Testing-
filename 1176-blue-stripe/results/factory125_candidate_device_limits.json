@@ -1,0 +1,29 @@
+[
+  {
+    "case": "baseline",
+    "beta": 0.0005138674991,
+    "lambda_": 0.0151807278311,
+    "idss_ma": 2.5170185284437707,
+    "yfs_ms": 2.513698721173796,
+    "yos_us": 31.044869963636756,
+    "within_2n5457_datasheet": true
+  },
+  {
+    "case": "diagnostic_beta_high",
+    "beta": 0.00125,
+    "lambda_": 0.0151807278311,
+    "idss_ma": 6.1002446055251625,
+    "yfs_ms": 6.080782767980963,
+    "yos_us": 74.9712617320597,
+    "within_2n5457_datasheet": false
+  },
+  {
+    "case": "datasheet_bounded_selected",
+    "beta": 0.001071428571,
+    "lambda_": 0.008,
+    "idss_ma": 4.7767728970171675,
+    "yfs_ms": 4.765067648904164,
+    "yos_us": 33.95722423249481,
+    "within_2n5457_datasheet": true
+  }
+]
