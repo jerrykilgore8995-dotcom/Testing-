@@ -1,0 +1,319 @@
+#pragma once
+#include <cmath>
+#include <algorithm>
+#include <array>
+#include <vector>
+#include <cstdio>
+#include <stdexcept>
+#include <utility>
+#include "q1_channel.hpp"
+namespace native1176 {
+enum class Kind {R,C,CQ,RV,V,L,E,F,G,MAG,PWL,J,Q,D,ACV};
+struct Device {Kind kind; int n[5]; double p[25];};
+#include "netlist_generated.hpp"
+constexpr int ND=sizeof(devices)/sizeof(devices[0]);
+inline double params[ND][25];
+inline void initParams(){for(int i=0;i<ND;i++)for(int j=0;j<25;j++)params[i][j]=devices[i].p[j];}
+constexpr double VT=0.0258649257863;
+// Dual-number derivatives with respect to two independent junction voltages.
+struct D2 {double v,a,b; D2(double v_=0,double a_=0,double b_=0):v(v_),a(a_),b(b_){}};
+inline D2 operator+(D2 x,D2 y){return {x.v+y.v,x.a+y.a,x.b+y.b};}
+inline D2 operator-(D2 x,D2 y){return {x.v-y.v,x.a-y.a,x.b-y.b};}
+inline D2 operator*(D2 x,D2 y){return {x.v*y.v,x.a*y.v+x.v*y.a,x.b*y.v+x.v*y.b};}
+inline D2 operator/(D2 x,D2 y){double z=x.v/y.v;return {z,(x.a-z*y.a)/y.v,(x.b-z*y.b)/y.v};}
+inline D2 power(D2 x,double q){double y=q==.5?std::sqrt(x.v):std::pow(x.v,q),d=q*y/x.v;return {y,d*x.a,d*x.b};}
+// Numerical acceleration of exp, not a changed transistor model.
+// Cubic Taylor about cell center; bound on relative remainder < 2.6e-10
+// for |remainder|<=1/128, derivative uses the same polynomial.
+inline const auto expTable=[](){std::array<double,5761> t{};for(int i=0;i<=5760;++i)t[i]=std::exp(-50.+i/64.);return t;}();
+inline D2 expm(D2 x){
+ double z,d;
+ if(x.v>=-50.&&x.v<=40.){
+   const double u=(x.v+50.)*64.;int i=int(u+.5);const double r=(u-i)/64.,a=expTable[i];
+   const double r2=r*r;z=a*(1.+r+r2*(.5+r/6.));d=a*(1.+r+.5*r2);
+ }else{z=std::exp(std::min(x.v,40.));d=z;if(x.v>40.)z*=1+x.v-40.;}
+ return {z-1,d*x.a,d*x.b};
+}
+// Numerically accelerate the exact depletion charge integral via cubic
+// Hermite interpolation, with analytic derivative of the same interpolant.
+struct DepPoint {double q,c;};
+constexpr int depN=4146;constexpr double depLo=-64.,depScale=64.;
+struct DepTable {
+ std::array<DepPoint,depN> data{};
+ explicit DepTable(double m){for(int i=0;i<depN;++i){double z=depLo+i/depScale;
+  data[i]={(1.-std::pow(1.-z,1.-m))/(1.-m),std::pow(1.-z,-m)};}}
+};
+// Tables end at z=.999...; forward continuation starts at fc=.5.
+// Last point z=1 is never read, avoid singular lookup at setup.
+inline const DepTable dep031(.31),dep033(.33),dep0333(.333),dep030(.3),dep040(.4),dep050(.5),dep03174(.3174),dep04146(.4146);
+inline D2 normalizedDep(D2 z,double m){
+ const DepTable* table = m==.31?&dep031:m==.33?&dep033:m==.333?&dep0333:m==.3?&dep030:m==.4?&dep040:m==.5?&dep050:m==.3174?&dep03174:m==.4146?&dep04146:nullptr;
+ if(!table||z.v<depLo||z.v>.75)return (1.-power(1.-z,1.-m))/(1.-m);
+ double u=(z.v-depLo)*depScale;int i=int(u);double t=u-i,t2=t*t,t3=t2*t;
+ const auto a=table->data[i],b=table->data[i+1];double h=1/depScale;
+ double c0=a.q,c1=a.c*h,c2=3*(b.q-a.q)-(2*a.c+b.c)*h,c3=2*(a.q-b.q)+(a.c+b.c)*h;
+ double q=c0+t*(c1+t*(c2+t*c3)),g=depScale*(c1+t*(2*c2+3*t*c3));
+ return {q,g*z.a,g*z.b};
+}
+inline D2 depletion(D2 v,double c,double phi,double m,double fc){
+ if(c==0)return {};
+ const double a=1-fc,vf=fc*phi;
+ if(v.v<vf)return c*phi*normalizedDep(v/phi,m);
+ const double qf=c*phi/(1-m)*(1-std::pow(a,1-m));
+ const double cf=c*std::pow(a,-m); D2 dv=v-vf;
+ return qf+cf*dv+.5*cf*m/(phi*a)*dv*dv;
+}
+struct Step {int r,c;std::vector<int> rows,cols;double inv=0;};
+class Solver {
+ using Vec=std::array<double,N>;
+ using Mat=std::array<double,N*N>;
+ Vec x{},rhs{},delta{},last{},last2{};
+ Mat jac{};
+ std::array<std::array<double,2>,ND> q1{};
+ std::array<std::array<double,2>,ND> qNow{},qa{},qb{},iPrev{};
+ struct Plan {std::vector<Step> order;std::vector<int> reset;};
+ Plan scratch;std::array<Plan,10> plans;std::array<bool,10> planValid{};Plan* active=&scratch;bool plansReady=false;
+ double rate=0,alpha=0,mainsPhase=0,mainsCos=1;double prevInput=0,prevD=0,prevD2=0,cor=0,pwr=0;
+ bool dc=true, buildJac=true; int age=0;
+ int iterations=0,failures=0,retries=0;std::array<double,18> ctrlG{};
+ inline double& A(int r,int c){return jac[r*N+c];}
+ inline double V(int a,int b) const{return x[a]-x[b];}
+ template<bool U> inline void mat(int r,int c,double y){if constexpr(U){if(r&&c)A(r,c)+=y;}}
+ inline void res(int r,double y){if(r)rhs[r]-=y;}
+ inline void cur(int a,int b,double i){res(a,i);res(b,-i);}
+ template<bool U> inline void cross(int a,int b,int c,int d,double g){if constexpr(U){mat<U>(a,c,g);mat<U>(a,d,-g);mat<U>(b,c,-g);mat<U>(b,d,g);}}
+ template<bool U> inline void scalar(int a,int b,double i,double g){cur(a,b,i);cross<U>(a,b,a,b,g);}
+ template<bool U> inline void dual(int a,int b,int v1p,int v1n,int v2p,int v2n,D2 i){cur(a,b,i.v);cross<U>(a,b,v1p,v1n,i.a);cross<U>(a,b,v2p,v2n,i.b);}
+ inline D2 dyn(D2 q,int id,int slot){qNow[id][slot]=q.v;qa[id][slot]=q.a;qb[id][slot]=q.b;return dc?D2{}:alpha*(q-q1[id][slot])-iPrev[id][slot];}
+ template<int id,bool U> inline void stampOne(double input,bool pattern){
+     constexpr auto &d=devices[id];constexpr int a=d.n[0],b=d.n[1],c=d.n[2],e=d.n[3],f=d.n[4];const auto *p=(id==60||id==61||id==62||id==63||id==64||id==81||id==82||id==85||id==86||id==98||id==99||id==100||id==101||id==102||id==185||id==186||id==187||id==188||id==189||id==190||id==191||id==192||id==193||id==194||id==195||id==196||id==197||id==198||id==199||id==200||id==201||id==211||id==212||id==229||id==230||id==231||id==235||id==236||id==248||id==249||id==251||id==253||id==255||id==261||id==266||id==267||id==272||id==273||id==274||id==275||id==285||id==286||id==287||id==288||id==289||id==276||id==277||id==290||id==294)?params[id]:d.p;const double v=V(a,b);
+     switch(d.kind){
+       case Kind::R:{const double g=p[1]>0?(pattern?1:ctrlG[int(p[1])]):1/p[0];scalar<U>(a,b,v*g,g);break;}
+       case Kind::RV:{double z=1-p[1]*std::abs(v);scalar<U>(a,b,v/p[0]*(1/z-1),((1/(z*z))-1)/p[0]);break;}
+       case Kind::C:case Kind::CQ:{double q=p[0]*(v+p[1]*v*v+p[2]*v*v*v),g=p[0]*(1+2*p[1]*v+3*p[2]*v*v);D2 z=dyn({q,g,0},id,0);scalar<U>(a,b,z.v,pattern?1:z.a);break;}
+       case Kind::ACV:case Kind::V:case Kind::E:case Kind::L:{
+         cur(a,b,x[c]);mat<U>(a,c,1);mat<U>(b,c,-1);
+         double err=v;mat<U>(c,a,1);mat<U>(c,b,-1);
+         if(d.kind==Kind::V){err-=(c==inputBranch?input:p[0]);if constexpr(id==191||id==193){err-=p[1]*x[c];mat<U>(c,c,-p[1]);}}
+         if(d.kind==Kind::ACV)err-=p[0]*mainsCos;
+         if(d.kind==Kind::E){err-=p[0]*V(e,f);mat<U>(c,e,-p[0]);mat<U>(c,f,p[0]);}
+         if(d.kind==Kind::L){auto z=dyn({p[0]*x[c],p[0],0},id,0);err-=z.v;mat<U>(c,c,pattern?-1:-z.a);}
+         res(c,err);break;}
+       case Kind::G:{double w=V(c,e);cur(a,b,p[0]*w);cross<U>(a,b,c,e,p[0]);break;}
+       case Kind::F:cur(a,b,p[0]*x[c]);mat<U>(a,c,p[0]);mat<U>(b,c,-p[0]);break;
+       case Kind::MAG:{double y=x[c],g=1/p[0]+3*p[1]*y*y;cur(a,b,y/p[0]+p[1]*y*y*y);cross<U>(a,b,c,0,g);break;}
+       case Kind::PWL:{int lo=int(p[0]),hi=lo+int(p[1])-1;const double y=x[c];while(hi-lo>1){int mid=(lo+hi)/2;if(y<curve[mid][0])hi=mid;else lo=mid;}double g=(curve[hi][1]-curve[lo][1])/(curve[hi][0]-curve[lo][0]);cur(a,b,curve[lo][1]+g*(y-curve[lo][0]));cross<U>(a,b,c,0,g);break;}
+       case Kind::D:{D2 w{v,1,0};D2 i=p[0]*expm(w/(p[1]*VT));
+         if(p[7]<1e20){double knee=p[7]-p[1]*VT*std::log(p[8]/p[0]);if(v<-knee)i=-p[0]*(1.+expm((0.-w-knee)/(p[1]*VT)));}
+         D2 q=depletion(w,p[2],p[3],p[4],p[5])+p[6]*i;auto z=i+dyn(q,id,0);scalar<U>(a,b,z.v,pattern?std::max(z.a,1e-8):z.a);break;}
+       case Kind::J:{
+         auto z=reva::channel(x[a],x[b],x[c],{p[0],p[1],p[2]});cur(a,c,z.i);mat<U>(a,a,z.d_drain);mat<U>(a,b,z.d_gate);mat<U>(a,c,z.d_source);mat<U>(c,a,-z.d_drain);mat<U>(c,b,-z.d_gate);mat<U>(c,c,-z.d_source);
+         if(pattern){cross<U>(a,c,a,c,1);cross<U>(a,c,b,c,1);}
+         D2 gs{V(b,c),1,0},gd{V(b,a),1,0};
+         auto igs=p[3]*expm(gs/(p[4]*VT))+dyn(depletion(gs,p[5],p[7],p[8],p[9]),id,0);
+         auto igd=p[3]*expm(gd/(p[4]*VT))+dyn(depletion(gd,p[6],p[7],p[8],p[9]),id,1);
+         scalar<U>(b,c,igs.v,pattern?1:igs.a+1e-12);scalar<U>(b,a,igd.v,pattern?1:igd.a+1e-12);break;}
+       case Kind::Q:{
+         D2 be{V(b,c),1,0},bc{V(b,a),0,1};
+         D2 ibe=p[0]*expm(be/(VT*p[7])),ibc=p[0]*expm(bc/(VT*p[8]));
+         D2 qb0=1./(1.-bc/p[3]-be/p[4]);
+         D2 arg=1.+4.*(ibe/p[5]+ibc/p[6]);D2 qb=qb0*.5*(1.+power(arg,.5));
+         D2 ibf=ibe/p[1]+p[9]*expm(be/(VT*p[11])),ibr=ibc/p[2]+p[10]*expm(bc/(VT*p[12]));
+         D2 tf=p[20];
+         if(p[24]&&ibe.v>0&&p[22]>0&&p[23]>0){D2 k=ibe/(ibe+p[22]);tf=tf*(1.+p[24]*(1.+expm(bc/(1.44*p[23])))*k*k);}
+         D2 qbe=depletion(be,p[13],p[14],p[15],p[19])+tf*ibe/qb;
+         D2 qbc=depletion(bc,p[16],p[17],p[18],p[19])+p[21]*ibc;
+         D2 ce=(ibe-ibc)/qb;
+         dual<U>(a,c,b,c,b,a,ce);
+         dual<U>(b,c,b,c,b,a,ibf+dyn(qbe,id,0));
+         dual<U>(b,a,b,c,b,a,ibr+dyn(qbc,id,1));
+         if(pattern){cross<U>(a,c,a,c,1);cross<U>(a,c,b,c,1);cross<U>(b,c,b,a,1);cross<U>(b,a,b,c,1);}
+         break;}
+     }
+   }
+ template<bool U,std::size_t... I> void allStamp(double input,bool pattern,std::index_sequence<I...>){(stampOne<I,U>(input,pattern),...);}
+ void stamp(double input,bool pattern=false,bool update=true){
+   buildJac=update;
+   if(update){if(active->reset.empty()||pattern)jac.fill(0);else for(int k:active->reset)jac[k]=0;}
+   rhs.fill(0); if(update)A(0,0)=1;
+   if(update)allStamp<true>(input,pattern,std::make_index_sequence<ND>{});else allStamp<false>(input,pattern,std::make_index_sequence<ND>{});
+   // Numerical gmin in SPICE, also helps floating nonlinear junctions.
+   for(int i=1;i<Nnode;++i){if(update)A(i,i)+=1e-12;res(i,1e-12*x[i]);}
+ }
+ // Markowitz symbolic sparse elimination; structural matching is based on
+ // a nonzero Jacobian pattern. Pivots are selected once, not in process().
+ void setupOrder(){
+   active->order.clear();active->reset.clear();
+   stamp(0,true);
+   std::array<bool,N> activeR{},activeC{};activeR.fill(true);activeC.fill(true);
+   std::array<bool,N*N> pat{};for(int k=0;k<N*N;++k)pat[k]=jac[k]!=0; stamp(0); for(int k=0;k<N*N;++k)pat[k]=pat[k]||jac[k]!=0;
+   for(int k=0;k<N;++k){
+     int pr=-1,pc=-1,best=10000000;double bestG=0;
+     std::array<int,N> nr{},nc{};
+     for(int i=0;i<N;++i)if(activeR[i])for(int j=0;j<N;++j)if(activeC[j]&&pat[i*N+j]){++nr[i];++nc[j];}
+     // Require original physical pivot (or symbolic-fill numeric pivot as last resort).
+     for(int i=0;i<N;++i)if(activeR[i]){
+       double mx=0;for(int j=0;j<N;++j)if(activeC[j])mx=std::max(mx,std::abs(A(i,j)));
+       for(int j=0;j<N;++j)if(activeC[j]&&pat[i*N+j]){
+          const double g=std::abs(A(i,j));if(g<1e-15||g<mx*1e-8)continue;
+          const int score=(nr[i]-1)*(nc[j]-1);
+          if(score<best||(score==best&&g>bestG)){best=score;bestG=g;pr=i;pc=j;}
+       }
+     }
+     if(pr<0)throw std::runtime_error("symbolic pivot failed");
+     Step s{pr,pc,{},{}};for(int i=0;i<N;++i)if(activeR[i]&&i!=pr&&pat[i*N+pc])s.rows.push_back(i);
+     for(int j=0;j<N;++j)if(activeC[j]&&j!=pc&&pat[pr*N+j])s.cols.push_back(j);
+     for(int i:s.rows){double fac=A(i,pc)/A(pr,pc);for(int j:s.cols){pat[i*N+j]=true;A(i,j)-=fac*A(pr,j);}A(i,pc)=0;}
+     active->order.push_back(std::move(s));activeR[pr]=false;activeC[pc]=false;
+   }
+   for(int k=0;k<N*N;++k)if(pat[k])active->reset.push_back(k);
+ }
+ bool linSolve(bool factor){
+   for(auto &s:active->order){
+     if(factor){const double p=A(s.r,s.c);if(!std::isfinite(p)||std::abs(p)<1e-18)return false;s.inv=1/p;}const double inv=s.inv;
+     for(int i:s.rows){
+       const double z=factor?A(i,s.c)*inv:A(i,s.c); if(z==0)continue;
+       double* row=&A(i,0);const double* piv=&A(s.r,0);
+       if(factor){for(int j:s.cols)row[j]-=z*piv[j];row[s.c]=z;}
+       rhs[i]-=z*rhs[s.r];
+     }
+   }
+   for(auto it=active->order.rbegin();it!=active->order.rend();++it){auto &s=*it;double z=rhs[s.r];for(int j:s.cols)z-=A(s.r,j)*delta[j];delta[s.c]=z*s.inv;}
+   return true;
+ }
+ // Update committed charge to the accepted Newton point, using the exact
+ // derivative of the charge law. With small final voltage steps, the
+ // omitted second-order term is much smaller than integration truncation.
+ template<int id> inline void correctCharge(double step){
+   constexpr auto &d=devices[id];constexpr int a=d.n[0],b=d.n[1],c=d.n[2];
+   if constexpr(d.kind==Kind::C||d.kind==Kind::CQ||d.kind==Kind::D)qNow[id][0]+=step*qa[id][0]*(delta[a]-delta[b]);
+   if constexpr(d.kind==Kind::L)qNow[id][0]+=step*qa[id][0]*delta[c];
+   if constexpr(d.kind==Kind::J){qNow[id][0]+=step*qa[id][0]*(delta[b]-delta[c]);qNow[id][1]+=step*qa[id][1]*(delta[b]-delta[a]);}
+   if constexpr(d.kind==Kind::Q){double be=delta[b]-delta[c],bc=delta[b]-delta[a];for(int j=0;j<2;++j)qNow[id][j]+=step*(qa[id][j]*be+qb[id][j]*bc);}
+ }
+ template<std::size_t... I> void correctAll(double step,std::index_sequence<I...>){(correctCharge<I>(step),...);}
+ // SPICE-style junction step limiting: large voltage changes across
+ // linear nodes/transformer windings do not require exponential limiting.
+ // Only prevent Newton from driving a forward-biased or avalanche junction
+ // excessively far into its exponential region in a single iteration.
+ inline void limitJunction(int a,int b,double &step,double threshold=.45)const{
+   double dv=delta[a]-delta[b],v=x[a]-x[b];
+   if(dv>.15&&v+dv>threshold)step=std::min(step,.15/dv);
+ }
+ template<int id> inline void limitOne(double& step)const{
+   constexpr auto &d=devices[id];constexpr int a=d.n[0],b=d.n[1],c=d.n[2];
+   if constexpr(d.kind==Kind::Q){limitJunction(b,c,step);limitJunction(b,a,step);}
+   if constexpr(d.kind==Kind::J){limitJunction(b,c,step,.3);limitJunction(b,a,step,.3);}
+   if constexpr(d.kind==Kind::D){
+      limitJunction(a,b,step);
+      if(d.p[7]<1e20){double knee=d.p[7]-d.p[1]*VT*std::log(d.p[8]/d.p[0]);limitJunction(b,a,step,knee);}
+   }
+ }
+ template<std::size_t... I> void limitAll(double& step,std::index_sequence<I...>)const{(limitOne<I>(step),...);}
+ // Convergence gate in the *nonlinear constitutive variables*. The
+ // MNA solve enforces the linear KCL equations simultaneously. Large
+ // corrections to linear voltages do not themselves imply nonlinear error.
+ // This is a numerical tolerance and is tested against tight-SPICE traces.
+ template<int id> inline bool okOne()const{
+   constexpr auto &d=devices[id];constexpr int a=d.n[0],b=d.n[1],c=d.n[2];const auto *p=d.p;
+   if constexpr(d.kind==Kind::Q){
+     double be=delta[b]-delta[c],bc=delta[b]-delta[a];
+     if(std::max(x[b]-x[c],x[b]-x[c]-be)>.35&&std::abs(be)>1.3e-3)return false;
+     if(std::max(x[b]-x[a],x[b]-x[a]-bc)>.35&&std::abs(bc)>1.3e-3)return false;
+     if(std::abs(bc)>0.10)return false;
+   }
+   if constexpr(d.kind==Kind::J){
+     double vds=x[a]-x[c],du=delta[b]-(vds>=0?delta[c]:delta[a]);
+     double u=x[b]-std::min(x[a],x[c])-p[0];
+     if(std::abs(du)>.0007+.003*std::abs(u))return false;
+     if(std::abs(vds)<u+.015 &&std::abs(delta[a]-delta[c])>.001+.016*std::abs(vds))return false;
+   }
+   if constexpr(d.kind==Kind::D){
+     double v=x[a]-x[b],dv=delta[a]-delta[b],knee=p[7]-p[1]*VT*std::log(p[8]/p[0]);
+     if((std::max(v,v-dv)>.25||(p[7]<1e20&&std::min(v,v-dv)<-knee))&&std::abs(dv)>1.3e-3)return false;
+   }
+   if constexpr(d.kind==Kind::CQ||d.kind==Kind::RV){if(std::abs(delta[a]-delta[b])>.075)return false;}
+   if constexpr(d.kind==Kind::MAG||d.kind==Kind::PWL){if(std::abs(delta[c])>.0002)return false;}
+   return true;
+ }
+ template<std::size_t... I> bool okAll(std::index_sequence<I...>)const{return (okOne<I>()&&...);}
+ bool solve(double input,int limit,bool robust=false){
+   for(int k=0;k<limit;++k){
+     bool fresh=robust||(k==0?(age==0||age>=4):(k==1||k==3||k==6||k==9||k==12)); stamp(input,false,fresh);if(!linSolve(fresh))return false;++iterations;if(fresh)age=1;
+     double maxv=0,step=1;
+     for(int i=1;i<N;++i){
+       if(!std::isfinite(delta[i]))return false;
+       if(i<Nnode)maxv=std::max(maxv,std::abs(delta[i]));
+     }
+     // Newton voltage-step limiting to avoid exponential overflow; no audio clipping.
+     if(maxv>.15)limitAll(step,std::make_index_sequence<ND>{});
+     for(int i=1;i<N;++i)x[i]+=step*delta[i];
+     if(robust?maxv<5e-7:(maxv<7e-4||(step==1&&okAll(std::make_index_sequence<ND>{})))){correctAll(step,std::make_index_sequence<ND>{});++age;return true;}
+   }
+   return false;
+ }
+ void commit(){for(int i=0;i<ND;++i)for(int j=0;j<2;++j)iPrev[i][j]=alpha*(qNow[i][j]-q1[i][j])-iPrev[i][j];q1=qNow;}
+ public:
+ // Pot fractions refer to the actual electrical tracks in the SPICE bench.
+ // Input follows the independent measured two-deck equivalent from controls.py.
+ void setControls(double input,double output,double attack,double release,int ratio,bool gr=true,bool all=false){
+   auto track=[](double x,double end,double mid){double k=2*std::log(end/mid-1);return std::max(.01,end*std::expm1(k*x)/std::expm1(k));};
+   input=std::clamp(input,0.,1.);output=std::clamp(output,0.,1.);attack=std::clamp(attack,0.,1.);release=std::clamp(release,0.,1.);
+   ctrlG[1]=1/track(1-input,315000,6000);ctrlG[2]=1/track(input,35000,80);
+   ctrlG[3]=1/std::max(.01,250000*(1-output));ctrlG[4]=1/std::max(.01,250000*output);
+   ctrlG[5]=1/std::max(.001,25000*attack);ctrlG[6]=1/std::max(.001,25000*(1-attack));
+   ctrlG[7]=1/std::max(.001,5e6*release);ctrlG[8]=1/std::max(.001,5e6*(1-release));
+   const int rr[]={4,8,12,20};for(int i=0;i<4;++i){ctrlG[9+i]=(gr&&(all||rr[i]==ratio))?100:0;ctrlG[13+i]=(all||rr[i]==ratio)?100:0;}
+   ctrlG[17]=gr?0:1000;age=0;
+   int ix=(all?4:ratio==4?0:ratio==8?1:ratio==12?2:3)+(gr?0:5);if(plansReady&&planValid[ix])active=&plans[ix];
+ }
+ // Test/prepare helper: solve the DC operating point for independently
+ // started knob settings; may allocate, must run off audio thread.
+ bool initializeControls(double input,double output,double attack,double release,int ratio,bool gr=true,bool all=false){
+   setControls(input,output,attack,release,ratio,gr,all);active=&scratch;
+   mainsPhase=0;mainsCos=1; dc=true; age=0;
+   try {setupOrder();if(!solve(0,400,true)){dc=false;return false;}}
+   catch(const std::exception&){dc=false;return false;}
+   q1=qNow;iPrev={};last=last2=x;dc=false;age=0;
+   try {setupOrder();}catch(const std::exception&){return false;}
+   return true;
+ }
+ // Prepare and cache a pivot ordering for each switch topology. Control
+ // changes preserve capacitor/inductor states; no allocation in process().
+ bool prepareSwitchPlans(double input,double output,double attack,double release,int ratio,bool gr=true,bool all=false){
+   plansReady=false;int rr[]={4,8,12,20,4};
+   for(int i=0;i<10;++i){bool g=i<5;int j=i%5;
+      planValid[i]=initializeControls(input,output,attack,release,rr[j],g,j==4);
+      if(planValid[i])plans[i]=scratch;
+   }
+   bool ok=initializeControls(input,output,attack,release,ratio,gr,all);plansReady=true;
+   setControls(input,output,attack,release,ratio,gr,all);return ok;
+ }
+ explicit Solver(double sr):rate(sr),alpha(2.*sr){
+    setControls(initialInput,initialOutput,1,0,initialRatio);
+    std::copy(dcInitial,dcInitial+N,x.begin());
+    // Initialize intrinsic nodes from their external terminal voltages if
+    // ngspice does not expose the internal operating-point vector.
+    for(auto& d:devices)if(d.kind==Kind::R&&d.n[1]&&x[d.n[1]]==0&&x[d.n[0]]!=0&&d.p[0]<=10)x[d.n[1]]=x[d.n[0]];
+    // Transient symbolic structure; exact numeric DC solve uses same order
+    // only when the capacitors are connected as initial charge companions.
+    dc=false;stamp(0);q1=qNow;iPrev={};setupOrder();
+    for(int i=0;i<32;++i)if(!solve(0,100)){++failures;break;}else{commit();} last=last2=x;
+ }
+ double process(double input){
+   mainsPhase+=2*3.141592653589793*60/rate;if(mainsPhase>=2*3.141592653589793)mainsPhase-=2*3.141592653589793;mainsCos=std::cos(mainsPhase);// The extrapolator only supplies a Newton initial guess. It does not
+   // change any device law or the accepted implicit circuit equations.
+   double d=input-prevInput;cor=.96*cor+.04*prevD*(d+prevD2);pwr=.96*pwr+.04*prevD*prevD;
+   double k=pwr>1e-15?std::clamp(cor/pwr,0.,2.):2.;prevInput=input;prevD2=prevD;prevD=d;
+   auto prev=x;for(int i=1;i<N;++i)x[i]+=k*(x[i]-last[i])-(last[i]-last2[i]);if(!solve(input,20)){++retries;x=prev;age=0;if(!solve(input,90,true)){x=prev;age=0;++failures;return x[outNode];}}
+   last2=last;last=prev;commit();return x[outNode];
+ }
+ double cv()const{return x[cvNode];}
+ double nodeVoltage(int i)const{return x[i];}
+ int fails()const{return failures;}
+ int fallbacks()const{return retries;}
+ int iters()const{return iterations;}
+ int nonzeros()const{return int(active->reset.size());}
+ void dump()const{for(int i=0;i<N;++i)std::printf("%s %.9g (ref %.9g)\n",names[i],x[i],dcInitial[i]);}
+};
+}
