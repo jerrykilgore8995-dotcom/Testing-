@@ -1,0 +1,38 @@
+[
+  {
+    "attack": 0.0,
+    "release": 0,
+    "ratio": 20,
+    "target_gr_db": 10,
+    "frequency_hz": 20000.0,
+    "input_rotation": 0.7258359375000001,
+    "terminal_dbu": -10.0048879093461,
+    "steady_gr_db": 9.755797841308633,
+    "gr_match_error_db": -0.2442021586913672,
+    "initial_halfcycle_gr_db": 0.296896003592328,
+    "attack63_us": 362.5,
+    "resolution_us": 25,
+    "attack63_from_uncompressed_us": 312.5,
+    "first_halfcycle_crossing": false,
+    "first_peak_to_minimum_1ms_us": 975.0,
+    "source_peak_v": 0.5723999232799747
+  },
+  {
+    "attack": 1.0,
+    "release": 0,
+    "ratio": 20,
+    "target_gr_db": 10,
+    "frequency_hz": 20000.0,
+    "input_rotation": 0.71412890625,
+    "terminal_dbu": -10.004542890794859,
+    "steady_gr_db": 9.766819759917444,
+    "gr_match_error_db": -0.23318024008255556,
+    "initial_halfcycle_gr_db": 6.862803005605223,
+    "attack63_us": 162.5,
+    "resolution_us": 25,
+    "attack63_from_uncompressed_us": 12.5,
+    "first_halfcycle_crossing": true,
+    "first_peak_to_minimum_1ms_us": 975.0,
+    "source_peak_v": 0.5774290341922111
+  }
+]
