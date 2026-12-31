@@ -1,0 +1,131 @@
+name: Host-measured 1176 timing - level sensitivity (Windows VST3)
+on:
+  push:
+    branches: [1176-blue-stripe-stage10]
+    paths: ['.github/workflows/reva-host-timing-levels.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  measure:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        spec:
+          - '2,4,7,7,1000,14,27,17.4,0.14'
+          - '2,8,7,7,1000,14,27,19.8,0.14'
+          - '2,12,7,7,1000,14,26,20.2,0.14'
+          - '2,20,7,7,1000,14,30,24.3,0.14'
+          - '2,0,7,7,1000,14,29,22.7,0.14'
+          - '2,4,7,7,1000,20,27,17.4,0.14'
+          - '2,8,7,7,1000,20,27,19.8,0.14'
+          - '2,12,7,7,1000,20,26,20.2,0.14'
+          - '2,20,7,7,1000,20,30,24.3,0.14'
+          - '2,0,7,7,1000,20,29,22.7,0.14'
+          - '2,8,1,1,3000,2,12,9.5,1'
+          - '2,8,1,1,10000,8,12,9.5,1'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: 1176-Blue-Stripe-experimental-Windows-x64
+          path: tested-plugin
+          run-id: 52858755117
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offline VST3 host
+        run: python -m pip install pedalboard==0.9.26 numpy
+      - name: Play and measure the actual archived VST3
+        shell: pwsh
+        env:
+          SPEC: ${{ matrix.spec }}
+        run: |
+          @'
+          import csv, os, pathlib, math, sys, hashlib
+          import numpy as np
+          from pedalboard import load_plugin
+          osfactor, ratio, ap, rp, f, high, step, target, duration = map(float, os.environ['SPEC'].split(','))
+          osfactor, ratio, ap, rp = map(int, [osfactor,ratio,ap,rp])
+          fs=44100; nlead=44100; nburst=round(duration*fs); key=os.environ['SPEC'].replace(',','_')
+          candidates=list(pathlib.Path('tested-plugin').rglob('*.vst3'))
+          if not candidates: raise RuntimeError('Artifact has no VST3')
+          candidates=sorted(candidates,key=lambda p:p.is_dir())
+          print('VST3 candidates',[(str(p),p.is_dir(),p.stat().st_size) for p in candidates],flush=True)
+          print('Files',[(str(p),p.stat().st_size) for p in pathlib.Path('tested-plugin').rglob('*') if p.is_file()],flush=True)
+          def load_actual():
+              errors=[]
+              for pluginpath in candidates:
+                  try: return load_plugin(str(pluginpath.resolve()))
+                  except Exception as exc: errors.append((str(pluginpath),str(exc)))
+              raise RuntimeError(errors)
+          def render(inputrot,full):
+              p=load_actual()
+              def param(prefix,v):
+                  matches=[k for k in p.parameters if k==prefix or k.startswith(prefix+'_')]
+                  if len(matches)!=1: raise ValueError((prefix,matches,list(p.parameters)))
+                  q=p.parameters[matches[0]]; q.raw_value=v
+                  if abs(q.raw_value-v)>.002: raise RuntimeError((prefix,v,q.raw_value))
+              for k,v in [('input',inputrot),('output',.025),('attack',(ap-1)/6),('release',(rp-1)/6),
+                          ('ratio',{20:0,12:.25,8:.5,4:.75,0:1}[ratio]),
+                          ('gain_reduction',1),('oversampling',int(osfactor==4))]:
+                  param(k,v)
+              tail=(1 if ratio==0 else 8) if full else .015
+              t=np.arange(nlead+nburst+round(tail*fs))/fs
+              x=(np.sin(2*np.pi*f*t)*10**((np.where((t>=1)&(t<1+duration),high,high-step)-22)/20)).astype(np.float32)
+              y=np.asarray(p.process(x,fs,buffer_size=512,reset=True)).reshape(-1)
+              if p.reported_latency_samples != (80 if osfactor==2 else 120): raise RuntimeError(('unexpected host latency',p.reported_latency_samples))
+              if len(y)!=len(x): raise RuntimeError(('output length',len(y),len(x)))
+              if not np.isfinite(y).all(): raise RuntimeError('non-finite output')
+              # Host automatically compensates plugin latency. Coherent 1ms fundamental bins.
+              nms=math.floor(len(y)*1000/fs); e=[]
+              for j in range(nms):
+                  a,b=round(j*fs/1000),round((j+1)*fs/1000)
+                  phase=2*np.pi*f*np.arange(a,b)/fs
+                  coef=np.linalg.lstsq(np.column_stack([np.cos(phase),np.sin(phase),np.ones(b-a)]),y[a:b],rcond=None)[0]
+                  e.append(np.hypot(*coef[:2]))
+              e=np.array(e); off=1000+round(duration*1000); base=e[900:1000].mean()
+              initial=e[off+1:off+4].mean(); final=e[-100:].mean() if full else base
+              depth=20*np.log10(final/initial); pilot=20*np.log10(base/initial)
+              if not full: return pilot
+              hi=e[off-min(20,round(duration*1000)//2):off].mean(); pk=e[1000:1010].max()
+              def cross(start,end,thr,rise):
+                  for j in range(start,end-2):
+                      if np.all(e[j:j+3]>=thr if rise else e[j:j+3]<=thr): return j-start+.5
+                  return float('nan')
+              return [depth,pilot,cross(1000,off,pk-.6321205588*(pk-hi),False) if pk>1.03*hi else float('nan'),
+                      cross(off,len(e),initial+.6321205588*(final-initial),True),
+                      cross(off,len(e),.6321205588*final,True),
+                      cross(off,len(e),initial+.95*(final-initial),True),
+                      cross(off,len(e),.6321205588*base,True),
+                      cross(off,len(e),initial+.6321205588*(base-initial),True)],e
+          trials=[.2,.3,.4,.5,.65,.75,.85,.95,.999] if ap==7 else ([.35,.4,.45,.5,.55,.6,.65] if ratio==0 else [.35,.4,.45,.5])
+          pts=[]
+          for i in trials:
+              d=render(i,False);pts.append((i,d));print('pilot',i,d,flush=True)
+          for k in range(5):
+              best,depth=min(pts,key=lambda p:abs(p[1]-target))
+              if abs(depth-target)<.08: break
+              pts.sort(); proposed=None
+              for a,b in zip(pts,pts[1:]):
+                  if (a[1]-target)*(b[1]-target)<0: proposed=(a[0]+b[0])*.5;break
+              if proposed is None: proposed=float(np.clip(best+(-1 if k%2==0 else 1)*.075*.5**k,.01,.999))
+              d=render(proposed,False);pts.append((proposed,d));print('pilot',proposed,d,flush=True)
+          best,depth=min(pts,key=lambda p:abs(p[1]-target))
+          values,e=render(best,True)
+          out=pathlib.Path('host-results');out.mkdir(exist_ok=True)
+          header='os,ratio,attack,release,frequency,nominal_high_dbu,nominal_low_dbu,burst_s,target_graph_depth_db,input_fraction,final_recovery_depth_db,preburst_recovery_depth_db,attack63_envelope_ms,release63_excursion_ms,release63_final_ms,release95_excursion_ms,release63_preburst_ms,release63_preburst_excursion_ms'.split(',')
+          row=[osfactor,ratio,ap,rp,f,high,high-step,duration,target,best]+values
+          with (out/(key+'.csv')).open('w',newline='') as h:
+              w=csv.writer(h);w.writerow(header);w.writerow(row)
+          np.savetxt(out/(key+'-envelope.csv'),np.column_stack([np.arange(len(e))+.5-1000,e]),delimiter=',',header='ms_from_burst_onset,output_fundamental',comments='')
+          print(','.join(header),flush=True);print(','.join(map(str,row)),flush=True)
+          '@ | Set-Content -Encoding utf8 test_host.py
+          python test_host.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-timing-levels-${{ strategy.job-index }}
+          path: host-results/
+          if-no-files-found: error
