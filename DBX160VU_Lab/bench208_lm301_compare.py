@@ -7,17 +7,17 @@ exec(src.split('def d200(')[0]+'def d208('+src.split('def d208(')[1].split('def 
 # nominal 200k gain, 1MHz GBW and 0.5V/us at 30pF, 250nA input bias, 75ohm output resistance.
 # Compensation terminals explicit; internal transfer is approximate, not a manufacturer transistor model.
 orig=(lab/'dbx208.cir').read_text()
-alt=out/'lm301_datasheet.cir'
+alt=out/'lm301_datasheet_scaled_stage.cir'
 lm=''' .subckt LM301 P N Y VP VN C1 C8
 IBP P VN 250n
 IBN N VN 250n
 RIN P N 2meg
 CIN P N 3p
-BGM 0 C1 I={max(-15u,min(15u,188.5u*(v(P)-v(N))))}
+BGM 0 C1 I={max(-.75u,min(.75u,9.425u*(v(P)-v(N))))}
 RDOM C1 0 1.061G
 CDOM C1 0 2p
 RREF C8 0 1
-BDRIVE Y0 0 V={max(v(VN)+2,min(v(VP)-2,v(C1)))}
+BDRIVE Y0 0 V={max(v(VN)+2,min(v(VP)-2,20*v(C1)))}
 RO Y0 Y 75
 .ends LM301'''
 alt.write_text(re.sub(r'(?is)\.subckt LM301 P N Y VP VN C1 C8.*?\.ends LM301',lm.strip(),orig))
