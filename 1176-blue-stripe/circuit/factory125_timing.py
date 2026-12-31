@@ -18,7 +18,14 @@ def crossing(t,y,level,rising=True):
             return float(t[i])
     return None
 def job(j):
-    ratio,attack,release,high,low,target,frequency=j
+    ratio,attack,release,high,low,target,frequency,*extra=j
+    # Optional alternate criterion: match actual gain change, not high-level
+    # GR-off reference; optional compression hold in seconds. Original jobs
+    # retain their historical definitions and one-second hold.
+    force_incremental=bool(extra[0]) if extra else False
+    incremental=force_incremental or high!=-10
+    lead=.6;hold=float(extra[1]) if len(extra)>1 else 1.;release_start=lead+hold
+    highwindow=min(.1,hold*.25)
     os.chdir(SP); s=Spice();p=SP/('factory125_run_'+str(os.getpid())+'.cir')
     out=.025
     def base(rot,gr):
@@ -31,7 +38,6 @@ def job(j):
         n=base(rot,gr)
         hi=amp*10**(high/20);lo=amp*10**(low/20)
         if step:
-            lead=.6;hold=1.0
             n=n.replace(next(x for x in n.splitlines() if x.startswith('VIN ')),f'VAMP AMP 0 PWL(0 {lo} {lead-1e-9} {lo} {lead} {hi} {lead+hold-1e-9} {hi} {lead+hold} {lo} {dur} {lo})\nBINPUT SRC 0 V=V(AMP)*sin(2*pi*{frequency}*time)')
         else:
             n=n.replace(next(x for x in n.splitlines() if x.startswith('VIN ')),f'VIN SRC 0 SIN(0 {hi} {frequency}) AC 2')
@@ -54,9 +60,9 @@ def job(j):
     for k in range(11):
         rot=(loR+hiR)/2 if k else .999
         amp=source_normalized(rot)
-        off=run(rot,False,amp,.12);on=run(rot,True,amp,1.601,True)
-        n=int(.1*frequency);h=float(np.mean(on['blue'][1][int(1.5*frequency):int(1.6*frequency)]));base0=float(np.mean(on['blue'][1][int(.5*frequency):int(.6*frequency)]))
-        g=20*np.log10(end(off,'blue')/h) if high==-10 else (high-low)-20*np.log10(h/base0)
+        off=run(rot,False,amp,.12);on=run(rot,True,amp,release_start+.001,True)
+        n=int(.1*frequency);h=float(np.mean(on['blue'][1][int((release_start-highwindow)*frequency):int(release_start*frequency)]));base0=float(np.mean(on['blue'][1][int(.5*frequency):int(.6*frequency)]))
+        g=20*np.log10(end(off,'blue')/h) if not incremental else (high-low)-20*np.log10(h/base0)
         if best is None or abs(g-target)<abs(best[0]-target):best=(float(g),rot,amp)
         if k==0 and g<target-.1:break
         if g>target:hiR=rot
@@ -72,12 +78,12 @@ def job(j):
         try:out=brentq(output_error,.005,.8,xtol=2e-6)
         except ValueError:out=.025
     # Release with true high and low operating states, measure output and storage/gate.
-    dur=13.6 if release>=.5 else 4.6
+    dur=release_start+(12 if release>=.5 else 3)
     off=run(rot,False,amp,.2)
     d=run(rot,True,amp,dur,True)
     t=(np.arange(len(d['blue'][1]))+.5)/frequency
-    highmask=(t>1.5)&(t<1.6);basemask=(t>.5)&(t<.6);tailmask=t>dur-.1; rmask=t>=1.6
-    env=d['blue'][1];cv=d['cv'][0];gate=d['xgr.gate'][0];tr=t[rmask]-1.6
+    highmask=(t>release_start-highwindow)&(t<release_start);basemask=(t>.5)&(t<.6);tailmask=t>dur-.1; rmask=t>=release_start
+    env=d['blue'][1];cv=d['cv'][0];gate=d['xgr.gate'][0];tr=t[rmask]-release_start
     y=env[rmask]; c=cv[rmask]; ga=gate[rmask]
     # final and initial mean across declared actual time windows
     final=float(np.mean(env[tailmask]));initial=float(y[1]);cvhigh=float(np.mean(cv[highmask]));cvfinal=float(np.mean(cv[tailmask]));gh=float(np.mean(gate[highmask]));gf=float(np.mean(gate[tailmask]))
@@ -86,23 +92,23 @@ def job(j):
     off_low=run(rot,False,amp*10**((low-high)/20),.12)
     low_gr=20*np.log10(end(off_low,'blue')/final)
     delta_gr=(high-low)-20*np.log10(highout/baseout)
-    match_depth=gr_actual if high==-10 else delta_gr
+    match_depth=delta_gr if incremental else gr_actual
     def rc_time(data,start,finish):
         diff=finish-start
         if abs(diff)<1e-8:return None
         return crossing(tr,data,start+.6321205588*diff,diff>0)
     def rms(n,mask):return float(np.mean(d[n][1][mask]))
     def dc(n,mask):return float(np.mean(d[n][0][mask]))
-    row=dict(ratio=ratio or 'ALL',attack=attack,release=release,target_gr_db=target,match_definition="absolute high GR" if high==-10 else "gain change relative to pre-step low state",actual_high_gr_db=float(gr_actual),actual_low_gr_db=float(low_gr),actual_gr_delta_db=float(delta_gr),match_error_db=float(match_depth-target),input_rotation=rot,output_rotation=out,source_high_peak_v=float(amp*10**(high/20)),source_low_peak_v=float(amp*10**(low/20)),frequency_hz=frequency,high_input_dbu=float(dbu(rms('inp',highmask))),low_input_dbu=float(dbu(rms('inp',tailmask))),high_output_dbu=float(dbu(highout)),gr_off_high_output_dbu=float(dbu(end(off,'blue'))),low_output_dbu=float(dbu(final)),pre_step_output_dbu=float(dbu(baseout)),release63_final_ms=None,release63_recovery_ms=None,release63_db_ms=None,release95_recovery_ms=None,cv63_ms=None,gate63_ms=None,attack_cv63_us=None,cv_high=cvhigh,cv_final=cvfinal,gate_high=gh,gate_final=gf,thresh_high=dc('thresh',highmask),thresh_low=dc('thresh',tailmask),qbias_high=dc('qbias',highmask),qbias_low=dc('qbias',tailmask),scin_high_rms=rms('scin',highmask),paout_high_rms=rms('paout',highmask),meter_gate_high=dc('xmeter.gm',highmask),meter_gate_low=dc('xmeter.gm',tailmask),meter_leak_high_na=(cvhigh-dc('xmeter.gm',highmask))/3.9e6*1e9,release_current_high_ua=(cvhigh-dc('xdet.rlw',highmask))/max(.001,5e6*release)*1e6)
+    row=dict(ratio=ratio or 'ALL',attack=attack,release=release,target_gr_db=target,match_definition="gain change relative to pre-step low state" if incremental else "absolute high GR",compression_hold_s=hold,actual_high_gr_db=float(gr_actual),actual_low_gr_db=float(low_gr),actual_gr_delta_db=float(delta_gr),match_error_db=float(match_depth-target),input_rotation=rot,output_rotation=out,source_high_peak_v=float(amp*10**(high/20)),source_low_peak_v=float(amp*10**(low/20)),frequency_hz=frequency,high_input_dbu=float(dbu(rms('inp',highmask))),low_input_dbu=float(dbu(rms('inp',tailmask))),high_output_dbu=float(dbu(highout)),gr_off_high_output_dbu=float(dbu(end(off,'blue'))),low_output_dbu=float(dbu(final)),pre_step_output_dbu=float(dbu(baseout)),release63_final_ms=None,release63_recovery_ms=None,release63_db_ms=None,release95_recovery_ms=None,cv63_ms=None,gate63_ms=None,attack_cv63_us=None,cv_high=cvhigh,cv_final=cvfinal,gate_high=gh,gate_final=gf,thresh_high=dc('thresh',highmask),thresh_low=dc('thresh',tailmask),qbias_high=dc('qbias',highmask),qbias_low=dc('qbias',tailmask),scin_high_rms=rms('scin',highmask),paout_high_rms=rms('paout',highmask),meter_gate_high=dc('xmeter.gm',highmask),meter_gate_low=dc('xmeter.gm',tailmask),meter_leak_high_na=(cvhigh-dc('xmeter.gm',highmask))/3.9e6*1e9,release_current_high_ua=(cvhigh-dc('xdet.rlw',highmask))/max(.001,5e6*release)*1e6)
     vals={'release63_final_ms':crossing(tr,y,.6321205588*final),'release63_recovery_ms':crossing(tr,y,initial+.6321205588*(final-initial)),'release63_db_ms':crossing(tr,20*np.log10(np.maximum(y,1e-20)),20*np.log10(initial)+.6321205588*20*np.log10(final/initial)),'release95_recovery_ms':crossing(tr,y,initial+.95*(final-initial)),'cv63_ms':rc_time(c,cvhigh,cvfinal),'gate63_ms':rc_time(ga,gh,gf)}
     for k,v in vals.items():row[k]=None if v is None else 1000*v
-    amask=(t>=.6)&(t<1.6);astart=float(np.mean(cv[basemask]));aend=cvhigh
+    amask=(t>=.6)&(t<release_start);astart=float(np.mean(cv[basemask]));aend=cvhigh
     av=crossing(t[amask]-.6,cv[amask],astart+.6321205588*(aend-astart),aend>astart)
     row['attack_cv63_us']=None if av is None else 1e6*av
     # The CV attack here has cycle resolution only at 1 kHz. Do not report it as a 20us attack test.
     dest=P/'results'/'factory125_traces';dest.mkdir(exist_ok=True)
-    key=f'{ratio}_{attack:.4f}_{release:.4f}_{high}_{target}_{frequency}'
-    take=(np.arange(len(t))%max(1,int(frequency/100))==0)|((t>=.598)&(t<=.612))|((t>=1.598)&(t<=1.62))
+    key=f'{ratio}_{attack:.4f}_{release:.4f}_{high}_{target}_{frequency}'+(f'_inc{int(force_incremental)}_hold{hold:.6f}' if extra else '')
+    take=(np.arange(len(t))%max(1,int(frequency/100))==0)|((t>=.598)&(t<=.612))|((t>=release_start-.002)&(t<=release_start+.02))
     data=np.column_stack([t[take],env[take],cv[take],gate[take],d['qbias'][0][take],d['thresh'][0][take],d['xdet.det'][0][take],d['xdet.rlw'][0][take],d['xmeter.gm'][0][take]])
     np.savetxt(dest/(key+'.csv'),data,delimiter=',',header='time_s,output_rms,cv,gate,qbias,threshold,det,release_wiper,meter_gate',comments='')
     p.unlink(missing_ok=True)
