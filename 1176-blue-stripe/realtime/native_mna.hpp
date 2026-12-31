@@ -7,6 +7,10 @@
 #include <stdexcept>
 #include <utility>
 #include <cstdint>
+#include <cstring>
+#if defined(__AVX2__) || defined(_M_AVX2)
+#include <immintrin.h>
+#endif
 #include "q1_channel.hpp"
 namespace native1176 {
 enum class Kind {R,C,CQ,RV,V,L,E,F,G,MAG,PWL,J,Q,D,ACV,REVLEAK,PLAY,EXLOSS};
@@ -50,9 +54,9 @@ struct DepTable {
 };
 // Tables end at z=.999...; forward continuation starts at fc=.5.
 // Last point z=1 is never read, avoid singular lookup at setup.
-inline const DepTable dep031(.31),dep033(.33),dep0333(.333),dep030(.3),dep040(.4),dep050(.5),dep03174(.3174),dep04146(.4146);
+inline const DepTable dep031(.31),dep033(.33),dep0333(.333),dep030(.3),dep040(.4),dep050(.5),dep03174(.3174),dep04146(.4146),dep0384(.384),dep03199(.3199);
 inline D2 normalizedDep(D2 z,double m){
- const DepTable* table = m==.31?&dep031:m==.33?&dep033:m==.333?&dep0333:m==.3?&dep030:m==.4?&dep040:m==.5?&dep050:m==.3174?&dep03174:m==.4146?&dep04146:nullptr;
+ const DepTable* table = m==.31?&dep031:m==.33?&dep033:m==.333?&dep0333:m==.3?&dep030:m==.4?&dep040:m==.5?&dep050:m==.3174?&dep03174:m==.4146?&dep04146:m==.384?&dep0384:m==.3199?&dep03199:nullptr;
  if(!table||z.v<depLo||z.v>.75)return (1.-power(1.-z,1.-m))/(1.-m);
  double u=(z.v-depLo)*depScale;int i=int(u);double t=u-i,t2=t*t,t3=t2*t;
  const auto a=table->data[i],b=table->data[i+1];double h=1/depScale;
@@ -68,7 +72,7 @@ inline D2 depletion(D2 v,double c,double phi,double m,double fc){
  const double cf=c*std::pow(a,-m); D2 dv=v-vf;
  return qf+cf*dv+.5*cf*m/(phi*a)*dv*dv;
 }
-struct Step {int r,c;std::vector<int> rows,cols;double inv=0;};
+struct Step {int r,c;std::vector<int> rows,cols;double inv=0;std::vector<double> lower,upper;};
 class Solver {
  using Vec=std::array<double,N>;
  using Mat=std::array<double,N*N>;
@@ -77,19 +81,72 @@ class Solver {
  Vec noiseRhs{};
  bool noiseEnabled=false;
  uint32_t rng=0x9e3779b9u;
- std::array<std::array<double,7>,ND> flicker{};
- std::array<double,7> noiseA{},noiseB{};
+ std::array<std::array<double,8>,ND> flicker{},noiseWeights{};
+ std::array<double,8> noiseA{},noiseB{};
+ std::array<double,ND> sqrtKF{};
+ #if defined(__AVX2__) || defined(_M_AVX2)
+ __m256i flickerRng=_mm256_setr_epi32(0x243f6a88,0x85a308d3,0x13198a2e,0x03707344,0xa4093822,0x299f31d0,0x082efa98,0xec4e6c89);
+ inline __m256i nextVectorNoise(){
+   flickerRng=_mm256_xor_si256(flickerRng,_mm256_slli_epi32(flickerRng,13));
+   flickerRng=_mm256_xor_si256(flickerRng,_mm256_srli_epi32(flickerRng,17));
+   flickerRng=_mm256_xor_si256(flickerRng,_mm256_slli_epi32(flickerRng,5));
+   return flickerRng;
+ }
+ inline double flickerSample(int id){
+   auto r=nextVectorNoise();
+   auto total=_mm256_setzero_pd();
+   const auto sc=_mm256_set1_pd(3.4641016151377544/4294967296.);
+   for(int j=0;j<8;j+=4){
+     auto raw=j?_mm256_extracti128_si256(r,1):_mm256_castsi256_si128(r);
+     auto z=_mm256_add_pd(_mm256_mul_pd(_mm256_loadu_pd(flicker[id].data()+j),_mm256_loadu_pd(noiseA.data()+j)),
+               _mm256_mul_pd(_mm256_mul_pd(_mm256_cvtepi32_pd(raw),sc),_mm256_loadu_pd(noiseB.data()+j)));
+     _mm256_storeu_pd(flicker[id].data()+j,z);
+     total=_mm256_add_pd(total,_mm256_mul_pd(z,_mm256_loadu_pd(noiseWeights[id].data()+j)));
+   }
+   auto t=_mm_add_pd(_mm256_castpd256_pd128(total),_mm256_extractf128_pd(total,1));
+   return _mm_cvtsd_f64(_mm_add_sd(t,_mm_unpackhi_pd(t,t)));
+ }
+ #else
+ inline double flickerSample(int id){double sum=0;for(int j=0;j<7;++j){auto& z=flicker[id][j];z=noiseA[j]*z+noiseB[j]*uniformNoise();sum+=noiseWeights[id][j]*z;}return sum;}
+ #endif
+ // Stable relative accuracy across the complete normal floating point range.
+ // Linear interpolation of u^(AF/2), u in [1,2], over 256 intervals has
+ // worst relative interpolation error under 5e-7 for these two AF values.
+ struct FlickerPower {
+   std::array<double,257> mant{};std::array<double,2048> exps{};
+   explicit FlickerPower(double power){
+     for(int i=0;i<=256;i++)mant[i]=std::pow(1.+i/256.,power);
+     for(int i=0;i<2048;i++)exps[i]=std::exp2((i-1023)*power);
+   }
+   double eval(double v)const{
+     if(v==0.)return 0.;
+     uint64_t bits;std::memcpy(&bits,&v,8);
+     int e=int((bits>>52)&2047);uint64_t m=bits&((uint64_t(1)<<52)-1);
+     if(e==0||e==2047)return std::pow(v,this==&power9884()?.4942:.4978);
+     int k=int(m>>44);double t=double(m&((uint64_t(1)<<44)-1))*(1./17592186044416.);
+     return exps[e]*(mant[k]+t*(mant[k+1]-mant[k]));
+   }
+ };
+ static const FlickerPower& power9884(){static const FlickerPower p(.4942);return p;}
+ static const FlickerPower& power9956(){static const FlickerPower p(.4978);return p;}
+ inline double ampPower(double v,double af)const{
+   v=std::abs(v);return af==1.?std::sqrt(v):af==.9884?power9884().eval(v):af==.9956?power9956().eval(v):std::pow(v,.5*af);
+ }
  std::array<double,ND> thermalRms{};
  inline double uniformNoise(){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return (double(rng)*(1./4294967296.)-.5)*3.4641016151377544;}
  void noiseRate(){for(int j=0;j<7;++j){noiseA[j]=std::exp(-2*3.141592653589793*noiseCorners[j]/rate);noiseB[j]=std::sqrt(1-noiseA[j]*noiseA[j]);}
-   for(int id=0;id<ND;++id)if(devices[id].kind==Kind::R&&devices[id].p[1]==0)thermalRms[id]=std::sqrt(2*1.380649e-23*300.15*rate/devices[id].p[0]);}
+   for(int id=0;id<ND;++id){
+     if(devices[id].kind==Kind::R&&devices[id].p[1]==0)thermalRms[id]=std::sqrt(2*1.380649e-23*300.15*rate/devices[id].p[0]);
+     sqrtKF[id]=std::sqrt(noiseCards[id][0]);for(int j=0;j<7;j++)noiseWeights[id][j]=noiseCards[id][3+j];
+   }
+   (void)power9884();(void)power9956();}
  inline void noiseCurrent(int a,int b,double i){if(a)noiseRhs[a]-=i;if(b)noiseRhs[b]+=i;}
  // Sample the stochastic devices once per accepted base integration interval,
  // never inside Newton (that would incorrectly add noise on every iteration).
  void generateNoise(){
    noiseRhs.fill(0);if(!noiseEnabled)return;
    constexpr double kT=1.380649e-23*300.15,qe=1.602176634e-19;
-   auto ex=[](double z){return std::exp(std::clamp(z,-60.,35.))-1.;};
+   auto ex=[](double z){return expm(D2{std::clamp(z,-60.,35.)}).v;};
    auto shot=[&](double current){return std::sqrt(qe*std::abs(current)*rate)*uniformNoise();};
    auto white=[&](double conductance){return std::sqrt(2*kT*std::max(0.,conductance)*rate)*uniformNoise();};
    for(int id=0;id<ND;++id){
@@ -107,19 +164,19 @@ class Solver {
          noiseCurrent(a,c,shot((ibe-ibc)/qb));noiseCurrent(b,c,shot(ibf));noiseCurrent(b,a,shot(ibr));current=ibf+ibr;na=b;nb=c;break;}
        default:continue;
       }
-      if(m[0]>0){double sum=0;for(int j=0;j<7;++j){if(m[3+j]==0)continue;auto& z=flicker[id][j];z=noiseA[j]*z+noiseB[j]*uniformNoise();sum+=m[3+j]*z;}
-        noiseCurrent(na,nb,std::sqrt(m[0]*std::pow(std::abs(current),m[1]))*sum);}
+      if(m[0]>0)noiseCurrent(na,nb,sqrtKF[id]*ampPower(current,m[1])*flickerSample(id));
    }
  }
 #endif
  Mat jac{};
  std::array<std::array<double,2>,ND> q1{};
  std::array<std::array<double,2>,ND> qNow{},qa{},qb{},iPrev{};
- struct Plan {std::vector<Step> order;std::vector<int> reset;};
+ struct Plan {std::vector<Step> order;std::vector<int> reset;int staticCount=0;};
+ Mat staticJac{};Plan* staticPlan=nullptr;double staticAlpha=-1;bool staticDc=false;bool staticValid=false;
  Plan scratch;std::array<Plan,10> plans;std::array<bool,10> planValid{};Plan* active=&scratch;bool plansReady=false;
  double rate=0,alpha=0,mainsPhase=0,mainsCos=1;double prevInput=0,prevD=0,prevD2=0,cor=0,pwr=0;
  bool dc=true, buildJac=true; int age=0;
- int iterations=0,failures=0,retries=0;std::array<double,21> ctrlG{};
+ int iterations=0,failures=0,retries=0;int factorAge=4;std::array<double,21> ctrlG{};
  inline double& A(int r,int c){return jac[r*N+c];}
  inline double V(int a,int b) const{return x[a]-x[b];}
  template<bool U> inline void mat(int r,int c,double y){if constexpr(U){if(r&&c)A(r,c)+=y;}}
@@ -129,10 +186,20 @@ class Solver {
  template<bool U> inline void scalar(int a,int b,double i,double g){cur(a,b,i);cross<U>(a,b,a,b,g);}
  template<bool U> inline void dual(int a,int b,int v1p,int v1n,int v2p,int v2n,D2 i){cur(a,b,i.v);cross<U>(a,b,v1p,v1n,i.a);cross<U>(a,b,v2p,v2n,i.b);}
  inline D2 dyn(D2 q,int id,int slot){qNow[id][slot]=q.v;qa[id][slot]=q.a;qb[id][slot]=q.b;return dc?D2{}:alpha*(q-q1[id][slot])-iPrev[id][slot];}
+ template<int id> static constexpr bool pairedR(){
+   if constexpr(id+1>=ND)return false;
+   else return devices[id].kind==Kind::R&&devices[id+1].kind==Kind::RV&&
+       devices[id].n[0]==devices[id+1].n[0]&&devices[id].n[1]==devices[id+1].n[1]&&
+       (devices[id].p[0]==devices[id+1].p[0]
+#ifdef REVA_HAIRBALL_V114
+       ||(devices[id].n[0]==detNode&&devices[id].n[1]==attackWiperNode)
+#endif
+       );
+ }
  template<int id,bool U> inline void stampOne(double input,bool pattern){
      constexpr auto &d=devices[id];constexpr int a=d.n[0],b=d.n[1],c=d.n[2],e=d.n[3],f=d.n[4];const auto *p=d.p;const double v=V(a,b);
      switch(d.kind){
-       case Kind::R:{const double g=p[1]>0?(pattern?1:ctrlG[int(p[1])]):1/p[0];scalar<U>(a,b,v*g,g);break;}
+       case Kind::R:{if constexpr(pairedR<id>())break;const double g=p[1]>0?(pattern?1:ctrlG[int(p[1])]):1/p[0];scalar<U>(a,b,v*g,g);break;}
        case Kind::REVLEAK:{
          // Independent FD333 reverse leakage diagnostic. SPICE BL2/BL3
          // direction is cathode-to-anode, no alteration of the forward diode.
@@ -148,7 +215,9 @@ class Solver {
 #ifdef REVA_HAIRBALL_V114
          if constexpr(a==detNode&&b==attackWiperNode)conductance=ctrlG[20];
 #endif
-         scalar<U>(a,b,v*conductance*(1/z-1),((1/(z*z))-1)*conductance);break;}
+         if constexpr(id>0&&pairedR<id-1>())scalar<U>(a,b,v*conductance/z,conductance/(z*z));
+         else scalar<U>(a,b,v*conductance*(1/z-1),((1/(z*z))-1)*conductance);
+         break;}
        case Kind::C:case Kind::CQ:{double q=p[0]*(v+p[1]*v*v+p[2]*v*v*v),g=p[0]*(1+2*p[1]*v+3*p[2]*v*v);D2 z=dyn({q,g,0},id,0);scalar<U>(a,b,z.v,pattern?1:z.a);break;}
        case Kind::ACV:case Kind::V:case Kind::E:case Kind::L:{
          cur(a,b,x[c]);mat<U>(a,c,1);mat<U>(b,c,-1);
@@ -190,58 +259,129 @@ class Solver {
          break;}
      }
    }
+ template<int I> static constexpr bool nonlinearDevice(){
+   constexpr auto k=devices[I].kind;
+   return k==Kind::D||k==Kind::Q||k==Kind::J||k==Kind::CQ||k==Kind::RV||
+      k==Kind::MAG||k==Kind::PWL||k==Kind::PLAY||k==Kind::EXLOSS||k==Kind::REVLEAK;
+ }
  template<bool U,std::size_t... I> void allStamp(double input,bool pattern,std::index_sequence<I...>){(stampOne<I,U>(input,pattern),...);}
- void stamp(double input,bool pattern=false,bool update=true){
+ template<std::size_t... I> void mixedStamp(double input,std::index_sequence<I...>){(stampOne<I,nonlinearDevice<I>()>(input,false),...);}
+ template<int I> inline void linearStampOne(){if constexpr(!nonlinearDevice<I>())stampOne<I,true>(0,false);}
+ template<std::size_t... I> void linearStamp(std::index_sequence<I...>){(linearStampOne<I>(),...);}
+ void prepareStaticJac(){
+   jac.fill(0);rhs.fill(0);A(0,0)=1;
+   linearStamp(std::make_index_sequence<ND>{});
+   for(int i=1;i<Nnode;i++)A(i,i)+=1e-12;
+   // The initial consecutive pivots have no nonlinear entries in either
+   // their row or column. Factor exactly once per control/rate/plan change.
+   for(int k=0;k<active->staticCount;k++){
+     auto &s=active->order[k];double pivot=A(s.r,s.c);
+     if(!std::isfinite(pivot)||std::abs(pivot)<1e-18){staticValid=false;return;}
+     s.inv=1/pivot;
+     for(size_t j=0;j<s.cols.size();j++)s.upper[j]=A(s.r,s.cols[j]);
+     for(size_t r=0;r<s.rows.size();r++){int i=s.rows[r];double z=A(i,s.c)*s.inv;s.lower[r]=z;
+       for(size_t j=0;j<s.cols.size();j++)A(i,s.cols[j])-=z*s.upper[j];
+       A(i,s.c)=z;
+     }
+   }
+   // All entries in static-prefix rows/columns and static Schur updates are
+   // stored. Nonlinear stamps are added only to the remaining submatrix.
+   for(size_t i=0;i<active->reset.size();i++)staticJac[i]=jac[active->reset[i]];staticPlan=active;staticAlpha=alpha;staticDc=dc;staticValid=true;
+ }
+ bool usingStatic=false;
+ void stamp(double input,bool pattern=false,bool update=true,bool raw=false){
    buildJac=update;
-   if(update){if(active->reset.empty()||pattern)jac.fill(0);else for(int k:active->reset)jac[k]=0;}
+   if(update){
+     usingStatic=!raw&&!pattern&&!active->reset.empty();
+     if(usingStatic&&(!staticValid||staticPlan!=active||staticAlpha!=alpha||staticDc!=dc))prepareStaticJac();
+     usingStatic=usingStatic&&staticValid;
+     if(usingStatic){size_t i=0;for(int k:active->reset)jac[k]=staticJac[i++];}
+     else if(active->reset.empty()||pattern||raw)jac.fill(0);else for(int k:active->reset)jac[k]=0;
+   }
    rhs.fill(0);
 #ifdef REVA_HAIRBALL_V114
    if(noiseEnabled&&!dc&&!pattern)rhs=noiseRhs;
 #endif
-   if(update)A(0,0)=1;
-   if(update)allStamp<true>(input,pattern,std::make_index_sequence<ND>{});else allStamp<false>(input,pattern,std::make_index_sequence<ND>{});
-   // Numerical gmin in SPICE, also helps floating nonlinear junctions.
-   for(int i=1;i<Nnode;++i){if(update)A(i,i)+=1e-12;res(i,1e-12*x[i]);}
+   if(update&&!usingStatic)A(0,0)=1;
+   if(update&&usingStatic)mixedStamp(input,std::make_index_sequence<ND>{});
+   else if(update)allStamp<true>(input,pattern,std::make_index_sequence<ND>{});
+   else allStamp<false>(input,pattern,std::make_index_sequence<ND>{});
+   for(int i=1;i<Nnode;++i){if(update&&!usingStatic)A(i,i)+=1e-12;res(i,1e-12*x[i]);}
  }
  // Markowitz symbolic sparse elimination; structural matching is based on
  // a nonzero Jacobian pattern. Pivots are selected once, not in process().
  void setupOrder(){
-   active->order.clear();active->reset.clear();
-   stamp(0,true);
+   active->order.clear();active->reset.clear();active->staticCount=0;staticValid=false;
+   stamp(0,true,true,true);
    std::array<bool,N> activeR{},activeC{};activeR.fill(true);activeC.fill(true);
-   std::array<bool,N*N> pat{};for(int k=0;k<N*N;++k)pat[k]=jac[k]!=0; stamp(0); for(int k=0;k<N*N;++k)pat[k]=pat[k]||jac[k]!=0;
+   std::array<bool,N*N> pat{};for(int k=0;k<N*N;++k)pat[k]=jac[k]!=0; stamp(0,false,true,true); for(int k=0;k<N*N;++k)pat[k]=pat[k]||jac[k]!=0;
+   std::array<bool,N> dynNode{};
+   for(const auto &d:devices){auto k=d.kind;if(k==Kind::D||k==Kind::Q||k==Kind::J||k==Kind::CQ||k==Kind::RV||k==Kind::MAG||k==Kind::PWL||k==Kind::PLAY||k==Kind::EXLOSS||k==Kind::REVLEAK)
+      for(int j:d.n)if(j)dynNode[j]=true;}
+   bool staticPhase=true;
    for(int k=0;k<N;++k){
      int pr=-1,pc=-1,best=10000000;double bestG=0;
      std::array<int,N> nr{},nc{};
      for(int i=0;i<N;++i)if(activeR[i])for(int j=0;j<N;++j)if(activeC[j]&&pat[i*N+j]){++nr[i];++nc[j];}
      // Require original physical pivot (or symbolic-fill numeric pivot as last resort).
-     for(int i=0;i<N;++i)if(activeR[i]){
+     for(int i=0;i<N;++i)if(activeR[i]&&(!staticPhase||!dynNode[i])){
        double mx=0;for(int j=0;j<N;++j)if(activeC[j])mx=std::max(mx,std::abs(A(i,j)));
-       for(int j=0;j<N;++j)if(activeC[j]&&pat[i*N+j]){
+       for(int j=0;j<N;++j)if(activeC[j]&&pat[i*N+j]&&(!staticPhase||!dynNode[j])){
           const double g=std::abs(A(i,j));if(g<1e-15||g<mx*1e-8)continue;
           const int score=(nr[i]-1)*(nc[j]-1);
           if(score<best||(score==best&&g>bestG)){best=score;bestG=g;pr=i;pc=j;}
        }
      }
+     if(pr<0&&staticPhase){staticPhase=false;active->staticCount=k;--k;continue;}
      if(pr<0)throw std::runtime_error("symbolic pivot failed");
      Step s{pr,pc,{},{}};for(int i=0;i<N;++i)if(activeR[i]&&i!=pr&&pat[i*N+pc])s.rows.push_back(i);
      for(int j=0;j<N;++j)if(activeC[j]&&j!=pc&&pat[pr*N+j])s.cols.push_back(j);
      for(int i:s.rows){double fac=A(i,pc)/A(pr,pc);for(int j:s.cols){pat[i*N+j]=true;A(i,j)-=fac*A(pr,j);}A(i,pc)=0;}
-     active->order.push_back(std::move(s));activeR[pr]=false;activeC[pc]=false;
+     s.lower.resize(s.rows.size());s.upper.resize(s.cols.size());active->order.push_back(std::move(s));activeR[pr]=false;activeC[pc]=false;
    }
    for(int k=0;k<N*N;++k)if(pat[k])active->reset.push_back(k);
  }
+ static inline void eliminateRow(double* row,const int* c,const double* u,int n,double z){
+   // Most Markowitz rows have <=4 fill positions. Unrolled small cases
+   // retain the same floating-point operations and avoid a loop per row.
+   switch(n){
+    case 8:row[c[7]]-=z*u[7];[[fallthrough]];
+    case 7:row[c[6]]-=z*u[6];[[fallthrough]];
+    case 6:row[c[5]]-=z*u[5];[[fallthrough]];
+    case 5:row[c[4]]-=z*u[4];[[fallthrough]];
+    case 4:row[c[3]]-=z*u[3];[[fallthrough]];
+    case 3:row[c[2]]-=z*u[2];[[fallthrough]];
+    case 2:row[c[1]]-=z*u[1];[[fallthrough]];
+    case 1:row[c[0]]-=z*u[0];[[fallthrough]];
+    case 0:break;
+    default:for(int j=0;j<n;j++)row[c[j]]-=z*u[j];break;
+   }
+ }
  bool linSolve(bool factor){
+   int ordinal=0;
    for(auto &s:active->order){
-     if(factor){const double p=A(s.r,s.c);if(!std::isfinite(p)||std::abs(p)<1e-18)return false;s.inv=1/p;}const double inv=s.inv;
-     for(int i:s.rows){
-       const double z=factor?A(i,s.c)*inv:A(i,s.c); if(z==0)continue;
-       double* row=&A(i,0);const double* piv=&A(s.r,0);
-       if(factor){for(int j:s.cols)row[j]-=z*piv[j];row[s.c]=z;}
-       rhs[i]-=z*rhs[s.r];
+     const bool calc=factor&&(!usingStatic||ordinal>=active->staticCount);++ordinal;
+     const int rn=int(s.rows.size()),cn=int(s.cols.size());
+     const double pivotRhs=rhs[s.r];
+     if(calc){
+       const double p=A(s.r,s.c);if(!std::isfinite(p)||std::abs(p)<1e-18)return false;s.inv=1/p;
+       const double* piv=&A(s.r,0);const int* c=s.cols.data();
+       for(int j=0;j<cn;j++)s.upper[j]=piv[c[j]];
+       for(int rr=0;rr<rn;rr++){
+         int i=s.rows[rr];double* row=&A(i,0);double z=row[s.c]*s.inv;s.lower[rr]=z;
+         if(z!=0.){eliminateRow(row,c,s.upper.data(),cn,z);row[s.c]=z;rhs[i]-=z*pivotRhs;}
+       }
+     }else{
+       // Cached exact lower factor, contiguous and independent of the
+       // physical sparse matrix's row-major layout.
+       for(int rr=0;rr<rn;rr++)rhs[s.rows[rr]]-=s.lower[rr]*pivotRhs;
      }
    }
-   for(auto it=active->order.rbegin();it!=active->order.rend();++it){auto &s=*it;double z=rhs[s.r];for(int j:s.cols)z-=A(s.r,j)*delta[j];delta[s.c]=z*s.inv;}
+   for(auto it=active->order.rbegin();it!=active->order.rend();++it){
+     auto &s=*it;double z=rhs[s.r];int n=int(s.cols.size());const int* c=s.cols.data();const double* u=s.upper.data();
+     for(int j=0;j<n;j++)z-=u[j]*delta[c[j]];
+     delta[s.c]=z*s.inv;
+   }
    return true;
  }
  // Update committed charge to the accepted Newton point, using the exact
@@ -303,7 +443,7 @@ class Solver {
  template<std::size_t... I> bool okAll(std::index_sequence<I...>)const{return (okOne<I>()&&...);}
  bool solve(double input,int limit,bool robust=false){
    for(int k=0;k<limit;++k){
-     bool fresh=robust||(k==0?(age==0||age>=4):(k==1||k==3||k==6||k==9||k==12)); stamp(input,false,fresh);if(!linSolve(fresh))return false;++iterations;if(fresh)age=1;
+     bool fresh=robust||(k==0?(age==0||age>=factorAge):(k==1||k==3||k==6||k==9||k==12)); stamp(input,false,fresh);if(!linSolve(fresh))return false;++iterations;if(fresh)age=1;
      double maxv=0,step=1;
      for(int i=1;i<N;++i){
        if(!std::isfinite(delta[i]))return false;
@@ -316,7 +456,15 @@ class Solver {
    }
    return false;
  }
- void commit(){for(int i=0;i<ND;++i)for(int j=0;j<2;++j)iPrev[i][j]=alpha*(qNow[i][j]-q1[i][j])-iPrev[i][j];q1=qNow;}
+ template<int id> inline void commitOne(){
+   constexpr auto k=devices[id].kind;
+   if constexpr(k==Kind::C||k==Kind::CQ||k==Kind::L||k==Kind::D||k==Kind::J||k==Kind::Q){
+     iPrev[id][0]=alpha*(qNow[id][0]-q1[id][0])-iPrev[id][0];q1[id][0]=qNow[id][0];
+     if constexpr(k==Kind::J||k==Kind::Q){iPrev[id][1]=alpha*(qNow[id][1]-q1[id][1])-iPrev[id][1];q1[id][1]=qNow[id][1];}
+   }
+ }
+ template<std::size_t... I> void commitAll(std::index_sequence<I...>){(commitOne<I>(),...);}
+ void commit(){commitAll(std::make_index_sequence<ND>{});}
  public:
  // Pot fractions refer to the actual electrical tracks in the SPICE bench.
  // Input follows the independent measured two-deck equivalent from controls.py.
@@ -340,7 +488,7 @@ class Solver {
    ctrlG[7]=1/std::max(.001,5e6*release);ctrlG[8]=1/std::max(.001,5e6*(1-release));
 #endif
    const int rr[]={4,8,12,20};for(int i=0;i<4;++i){ctrlG[9+i]=(gr&&(all||rr[i]==ratio))?100:0;ctrlG[13+i]=(all||rr[i]==ratio)?100:0;}
-   ctrlG[17]=gr?0:1000;age=0;
+   ctrlG[17]=gr?0:1000;age=0;staticValid=false;
    int ix=(all?4:ratio==4?0:ratio==8?1:ratio==12?2:3)+(gr?0:5);if(plansReady&&planValid[ix])active=&plans[ix];
  }
  // Test/prepare helper: solve the DC operating point for independently
@@ -420,12 +568,13 @@ class Solver {
  // Instrumentation only: keep physical capacitor/inductor charges and
  // current continuity when changing the transient observation step size.
  void enableNoise(bool enabled){noiseEnabled=enabled;noiseRate();}
+ void setFactorAge(int n){factorAge=std::max(1,n);age=0;}
  void instrumentRate(double sr){rate=sr;alpha=2*sr;noiseRate();age=0;prevD=prevD2=cor=pwr=0;last=last2=x;}
  double gate()const{return x[gateNode];}
  double inputVolts()const{return x[inputNode];}
  double meterVolts()const{return x[meterPlusNode]-x[meterMinusNode];}
- void setAttackShunt(double r){ctrlG[20]=1/r;age=0;}
- void setBias(double b){ctrlG[19]=1/std::max(.001,2000*b);age=0;}
+ void setAttackShunt(double r){ctrlG[20]=1/r;age=0;staticValid=false;}
+ void setBias(double b){ctrlG[19]=1/std::max(.001,2000*b);age=0;staticValid=false;}
 #endif
  double nodeVoltage(int i)const{return x[i];}
  int fails()const{return failures;}

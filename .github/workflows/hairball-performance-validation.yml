@@ -1,0 +1,99 @@
+name: Hairball performance and gate candidate validation (no VST release)
+on:
+  push:
+    branches: [1176-hairball-performance-gate-validation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile exact-circuit candidate and reference benchmark
+        run: |
+          cmake -S 1176-blue-stripe -B build-hb -A x64 -DBUILD_HAIRBALL_PERFORMANCE_TEST=ON -DBUILD_EXPERIMENTAL_VST3=OFF
+          cmake --build build-hb --config Release --target HairballRealtimeBenchmark HairballReferenceBenchmark --parallel 2
+      - name: Measure all ratio switch states, both oversampling factors, circuit noise on
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $reports = @()
+          foreach ($factor in 2,4) {
+            foreach ($ratio in 4,8,12,20,0) {
+              foreach ($freq in 2000,10000) {
+                $out = & ./build-hb/Release/HairballRealtimeBenchmark.exe $factor 1 4 128 $ratio $freq
+                $out | Write-Host
+                if ($LASTEXITCODE -ne 0) { throw 'benchmark failed' }
+                $reports += "$out"
+              }
+            }
+            $out = & ./build-hb/Release/HairballReferenceBenchmark.exe $factor 1 4 128 20 2000
+            "Reference: $out" | Write-Host
+            $reports += "Reference: $out"
+          }
+          $reports | Out-File -Encoding utf8 perf.txt
+      - name: Deterministic audio comparison before and after solver optimization
+        shell: pwsh
+        run: |
+          foreach ($factor in 2,4) {
+            & ./build-hb/Release/HairballRealtimeBenchmark.exe $factor 0 4 128 20 2000 "new-$factor.csv"
+            & ./build-hb/Release/HairballReferenceBenchmark.exe $factor 0 4 128 20 2000 "ref-$factor.csv"
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: solver-benchmark-evidence-only
+          path: |
+            perf.txt
+            new-*.csv
+            ref-*.csv
+      - name: Enforce 11.6ms per-block deadline and zero unresolved solves
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($line in (Get-Content perf.txt)) {
+            if ($line.StartsWith('Reference:')) { continue }
+            if ($line -notmatch 'worst_ms ([0-9.]+) over_budget ([0-9]+) failures ([0-9]+)') { throw "Missing metric: $line" }
+            if ([double]$Matches[1] -gt 11.6 -or [int]$Matches[2] -gt 0 -or [int]$Matches[3] -gt 0) { $bad++ }
+          }
+          if ($bad) { throw "$bad benchmark conditions exceed release criteria. No VST is built." }
+  fet-candidates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        candidate: [0,1,2,3,4,5,6,7,8,9,10,11]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install numerical and SPICE dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y libngspice0
+          pip install numpy scipy
+      - name: Independently calibrate and test this matched FET candidate
+        run: OPENBLAS_NUM_THREADS=1 python 1176-blue-stripe/circuit/hairball_gate_sweep.py ${{ matrix.candidate }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fet-candidate-${{ matrix.candidate }}
+          path: 1176-blue-stripe/results/hairball_gate_sweep
+  gate-poles:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install numpy scipy
+          python 1176-blue-stripe/circuit/hairball_gate_poles.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: analytical-gate-pole-screen
+          path: 1176-blue-stripe/results/hairball_gate_sweep/gate_pole_screen.json
