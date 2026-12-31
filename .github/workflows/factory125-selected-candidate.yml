@@ -1,0 +1,82 @@
+name: Rev A selected-device candidate and timing grid
+on:
+  push:
+    branches: [1176-reva-125-216-selected-device-candidate]
+    paths: ['.github/workflows/factory125-selected-candidate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vst3-candidate:
+    runs-on: windows-2022
+    defaults:
+      run:
+        working-directory: 1176-blue-stripe
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure isolated selected-device VST3
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_EXPERIMENTAL_VST3=ON -DBUILD_FACTORY125_SELECTED_CANDIDATE=ON
+      - name: Compile experimental candidate
+        run: cmake --build build --config Release --target BlueStripeCircuitLab_VST3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Blue-Stripe-Selected-Device-Candidate-Windows-x64
+          path: 1176-blue-stripe/build/**/*VST3*/**/*.vst3/**
+          if-no-files-found: error
+  grid:
+    strategy:
+      fail-fast: false
+      matrix:
+        ratio: [4, 8, 12, 20, 0]
+        metric: [release, attack]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 240
+    defaults:
+      run:
+        working-directory: 1176-blue-stripe
+    env:
+      FACTORY125_RATIO: ${{ matrix.ratio }}
+      FACTORY125_WORKERS: '2'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install circuit simulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libngspice0
+          python -m pip install numpy scipy
+      - name: Recreate exact circuit libraries
+        run: python circuit/build_closed_loop.py
+      - name: Verify selected FET manufacturer limits
+        run: python circuit/factory125_candidate_device_limits.py
+      - name: Matched-depth 49 knob combinations
+        run: python -u circuit/factory125_candidate_grid.py ${{ matrix.metric }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selected-${{ matrix.metric }}-ratio-${{ matrix.ratio }}
+          path: |
+            1176-blue-stripe/results/factory125_selected_grid_*.json
+            1176-blue-stripe/results/factory125_traces/
+            1176-blue-stripe/results/factory125_attack_*.csv
+            1176-blue-stripe/results/factory125_candidate_device_limits.json
+  native-parity:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: 1176-blue-stripe
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libngspice0
+          python -m pip install numpy scipy
+      - run: |
+          python circuit/build_closed_loop.py
+          python circuit/stage10_export_native.py factory_125 4 runtime esr no-reference selected-fd333-upper
+          g++ -std=c++17 -O3 -DNDEBUG -DREVA_FACTORY125_SELECTED_FD333 realtime/factory125_native_timing.cpp -o native
+          python circuit/factory125_candidate_native_parity.py ./native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selected-native-spice-parity
+          path: 1176-blue-stripe/results/factory125_candidate_native_parity.json
