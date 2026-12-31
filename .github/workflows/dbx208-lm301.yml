@@ -1,0 +1,18 @@
+name: dbx 208 LM301 model comparison
+on:
+  push:
+    branches: [lab-dbx200-209-20261231]
+    paths: ['.github/workflows/dbx208-lm301.yml','DBX160VU_Lab/bench208_lm301_compare.py']
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y ngspice python3-numpy python3-scipy
+      - run: python3 -u DBX160VU_Lab/bench208_lm301_compare.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dbx208-lm301-comparison
+          path: audit200/*.log
