@@ -1,0 +1,69 @@
+dbx 160VU connected original circuit - engineering candidate
+.include models.lib
+.include dbx200.cir
+.include dbx208_die_candidate.cir
+.include tl082.lib
+.include passives.lib
+.include period_board_models.lib
+.param VCASYM=.5086 RMSYM=.5 R1SEL=28301.5 R2SEL=2200 R13SEL=2200 TRIM=8133.748466
+.param CAP_ESR_FILM=.05 CAP_ESR_TANT=1 CAP_ESR_ELEC=1
+* ESR is a placeholder pending period-part impedance measurements. Explicit rail sources are test fixtures.
+.param THPOS=.5 RATIOPOS=.75 RATIOCAL=.7 MAKEUPPOS=.5 LEVELCAL=.5 R64SEL=1e12 R66SEL=1e12
+.param MMODE=0 MOFF=.5 MCAL=.5 MRESP=.5 MZERO=.5 R102SEL=150k COILR=1000 LOAD=600 Q7BV=6.8
+.include supply_160.inc
+R29 VP VPV 470
+XQ7 VPV 0 AVALANCHE BVSEL={Q7BV}
+XC13 VPV 0 CAP_PHYS C=22u ESR={CAP_ESR_TANT}
+* balanced input (polarity from P3-4/P3-5), 100 ohm source per leg
+VINP INP0 0 DC 0 AC -.5 SIN(0 -.614 1000)
+VINM INM0 0 DC 0 AC .5 SIN(0 .614 1000)
+RSP INP0 P34 100
+RSM INM0 P35 100
+R82 P34 F34 2.2k
+R20 P35 F35 2.2k
+C19 P34 0 1n
+C20 F34 0 1n
+C9 P35 0 1n
+C10 F35 0 1n
+R21 F34 A3N 20k
+R22 F35 A3P 20k
+R23 A3P 0 10k
+R24 A3 A3N 10k
+XOA3 A3P A3N VP VN A3 TL082
+XC11 A3 RMSAC CAP_PHYS C=.33u ESR={CAP_ESR_FILM}
+XC12 A3 VCAAC CAP_PHYS C=.33u ESR={CAP_ESR_FILM}
+R26 VCAAC VCIN 100k
+R27A VP VCAS {50000*(1-VCASYM)}
+R27B VCAS VN {50000*VCASYM}
+R28 VCAS VCAPO 300k
+R25 VCAPO 0 22
+R30 CTRL 0 200
+* Ratio circuit output drives R48; connected in control_160.inc.
+R48 DRIVE CTRL 200
+R80A VN MAKEUP {max(1,20000*MAKEUPPOS)}
+R80B MAKEUP VP {max(1,20000*(1-MAKEUPPOS))}
+R31 MAKEUP CTRL 24.9k
+X200 VCIN VCOUT CTRL VCAPO 0 CTRL VPV VN 0 DBX200 RS1={R1SEL} RS2={R2SEL} RS13={R13SEL}
+R32 VCOUT IV 100k
+C14 VCOUT IV 22p
+XOA4 0 VCOUT VP VN IV TL082
+XC21 IV DRIVER_IN CAP_PHYS C=4.7u ESR={CAP_ESR_TANT}
+
+* RMS detector original module marking on this service schematic: 208, not 209.
+R34A VP RMSS {50000*(1-RMSYM)}
+R34B RMSS VN {50000*RMSYM}
+R37 RMSS RMSSYM 1.5meg
+R38 RMSAC RMSIN 23.2k
+R35 VP RMSOUT 909k
+R36 VP RMSTRIM {TRIM}
+D19 RMSOUT 0 D4148
+XC15 0 RMSC CAP_PHYS C=22u ESR={CAP_ESR_TANT}
+* C16 factory selected; no default addition until calibration.
+X208 RMSIN RMSOUT RMSC RMSTRIM RMSSYM VP VN 0 DBX208
+.include control_160.inc
+.include meter_160.inc
+.include output_160.inc
+.options method=gear reltol=1e-5 abstol=1e-13
+.temp 27
+.nodeset v(vp)=15.00075698 v(a3)=-2.372824102e-05 v(a3n)=-1.624182561e-05 v(a3p)=1.402103124e-07 v(bn)=-0.6200505104 v(bootn)=-11.47848205 v(bootp)=11.48312853 v(bp)=0.5925649931 v(coldint)=-0.0005999998983 v(compamp)=1.780613564 v(ctrl)=0.0008503384181 v(drive)=0.001704949977 v(driver_in)=-0.006124998867 v(en)=-0.0302887907 v(ep)=0.001578067201 v(f34)=-1.67516587e-06 v(f35)=1.44611533e-08 v(hotint)=-0.01413600687 v(inm0)=0 v(inp0)=0 v(iv)=0.0003862107612 v(ledbot)=0.4068145018 v(leddn)=1.093714033 v(ledtop)=2.009526227 v(ledup)=1.895069896 v(level)=0.2195653967 v(levsum)=0.2190212642 v(levtrim)=0.006801902615 v(m49)=1.496065244e-10 v(m50)=1.855120717e-08 v(m51)=0.0004920745098 v(m56)=0.8287516309 v(m59)=0.8689540936 v(m62)=0.001533514897 v(m79)=0.185555306 v(makeup)=0.0001421970593 v(mcoil)=1.368431657 v(meterdrv)=8.576784418 v(meterfb)=1.737908204 v(metern)=0.1855120902 v(meterp)=0.1855553026 v(muteb)=23.99999923 v(muteg)=-23.99904416 v(mutehf)=-0.01370527195 v(mutehold)=21.81787379 v(muterect)=21.8181818 v(mutetimer)=-23.99970395 v(oa6c1)=-0.003720819099 v(oa6c8)=0 v(oa6c22)=0 v(oa6drv)=-0.01390169501 v(oa6n)=-0.006124924515 v(oa6p)=-0.006124998932 v(oa6vn)=-15.74429446 v(oa6vp)=15.76156423 v(outminus)=-0.001957895993 v(outplus)=-0.01370527195 v(p34)=-7.283329869e-08 v(p35)=6.287457954e-10 v(r43top)=0.001212435885 v(ratioamp)=0.02219377651 v(ratiofb)=0.0008422805996 v(ratiow)=0.0008422864816 v(rectfb)=1.386861831 v(rectmid)=1.76800661 v(rectout)=0.001237817558 v(rmsac)=6.408494983e-05 v(rmsc)=-0.3123578183 v(rmsin)=6.408495187e-05 v(rmsout)=0.2190436703 v(rmss)=-1.77876409e-07 v(rmssym)=-2.152304549e-05 v(rmstrim)=5.492585119 v(thfb)=0.1264185502 v(thresh)=0.001197151673 v(thsum)=0.1264192167 v(vcaac)=-1.54990075e-05 v(vcapo)=1.873219213e-05 v(vcas)=0.2476836801 v(vcin)=-1.549900668e-05 v(vcout)=-1.638305828e-05 v(vn)=-14.99867104 v(vn24)=-24.50238452 v(vp24)=24.48323753 v(vpv)=7.499623552 v(x200.b)=0.1587649196 v(x200.de)=0.6039039342 v(x200.jd)=1.259322355 v(x200.l)=-0.5275550045 v(x200.nb)=-5.66444404e-07 v(x200.nb2)=5.705291534 v(x200.ncomp)=6.294748172 v(x200.ne2)=6.294748172 v(x200.pb)=1.930228809e-05 v(x200.u)=0.4284027671 v(x208.cf)=0.8599596222 v(x208.comp1)=-13.71047007 v(x208.comp2)=-13.71970921 v(x208.comp8)=-1.488937218 v(x208.comp28)=1.130129955 v(x208.dlog)=-0.4298576547 v(x208.log)=-0.8597794577 v(x208.log2)=1.719919244 v(x208.ref)=-7.030440399e-05 v(x208.sub)=-15 v(x208.xic1.xcore.b9)=-13.71047007 v(x208.xic1.xcore.b11)=-14.30007708 v(x208.xic1.xcore.b13)=-1.488937218 v(x208.xic1.xcore.b19)=-13.74720677 v(x208.xic1.xcore.b21)=-14.37475848 v(x208.xic1.xcore.b22)=-13.75795209 v(x208.xic1.xcore.bal)=-13.73424833 v(x208.xic1.xcore.e1)=-0.6056629868 v(x208.xic1.xcore.e2)=-0.6056266296 v(x208.xic1.xcore.e5)=-14.9225885 v(x208.xic1.xcore.e9)=-14.30947783 v(x208.xic1.xcore.e14)=-0.8437176466 v(x208.xic1.xcore.e19)=-14.38222791 v(x208.xic1.xcore.e21)=-14.89436217 v(x208.xic1.xcore.ep)=-0.867299302 v(x208.xic1.xcore.eref)=-14.98767303 v(x208.xic1.xcore.esink)=-0.898171039 v(x208.xic1.xcore.f7)=-14.33223248 v(x208.xic1.xcore.ibias)=14.32581555 v(x208.xic1.xcore.tail)=-1.204622484 v(x208.xic1.xcore.top)=-0.1858313797 v(x208.xic2.xcore.b9)=-13.71970921 v(x208.xic2.xcore.b11)=-14.32158869 v(x208.xic2.xcore.b13)=1.130129955 v(x208.xic2.xcore.b19)=-13.74720678 v(x208.xic2.xcore.b21)=-14.37475848 v(x208.xic2.xcore.b22)=-13.7579521 v(x208.xic2.xcore.bal)=-13.73813622 v(x208.xic2.xcore.e1)=-0.6057387236 v(x208.xic2.xcore.e2)=-0.6057109947 v(x208.xic2.xcore.e5)=-14.92648272 v(x208.xic2.xcore.e9)=-14.31845206 v(x208.xic2.xcore.e14)=1.771060309 v(x208.xic2.xcore.e19)=-14.38222791 v(x208.xic2.xcore.e21)=-14.89436219 v(x208.xic2.xcore.ep)=1.727253194 v(x208.xic2.xcore.eref)=-14.98767303 v(x208.xic2.xcore.esink)=1.712514381 v(x208.xic2.xcore.f7)=-14.3361198 v(x208.xic2.xcore.ibias)=14.32586655 v(x208.xic2.xcore.tail)=-1.204702534 v(x208.xic2.xcore.top)=2.426533486 v(xc11.x)=-2.372824102e-05 v(xc11.z)=-2.372824102e-05 v(xc12.x)=-2.372824102e-05 v(xc12.z)=-2.372824102e-05 v(xc13.x)=7.499623552 v(xc13.z)=7.499623552 v(xc15.x)=-3.123578183e-13 v(xc15.z)=-3.123578183e-13 v(xc17.x)=0.1855120902 v(xc17.z)=0.1855120902 v(xc21.x)=0.0003862107612 v(xc21.z)=0.0003862107612 v(xc27.x)=11.48312853 v(xc27.z)=11.48312853 v(xc28.x)=-0.03028879071 v(xc28.z)=-0.03028879071 v(xc29.x)=24 v(xc29.z)=24 v(xc30.x)=21.81787379 v(xc30.z)=21.81787379 v(xc34.x)=15.76156423 v(xc34.z)=15.76156423 v(xc35.x)=-0.0005999998983 v(xc35.z)=-0.0005999998983 v(xoa3.d1)=14.65408875 v(xoa3.d2)=14.65405593 v(xoa3.drv)=-2.376567311e-05 v(xoa3.fb)=-2.376567311e-05 v(xoa3.gm)=3.377857123e-09 v(xoa3.hi)=13.5 v(xoa3.lim)=-7.486416854e-07 v(xoa3.ln)=-50 v(xoa3.lo)=-13.5 v(xoa3.lp)=50 v(xoa3.m)=0 v(xoa3.ref)=0 v(xoa3.ref2)=-7.5 v(xoa3.t)=0.6546408334 v(xoa3b.d1)=14.6537175 v(xoa3b.d2)=14.65367259 v(xoa3b.drv)=0.2206109797 v(xoa3b.fb)=0.2206109797 v(xoa3b.gm)=-3.803786132e-05 v(xoa3b.hi)=13.5 v(xoa3b.lim)=0.02091165941 v(xoa3b.ln)=-50 v(xoa3b.lo)=-13.5 v(xoa3b.lp)=50 v(xoa3b.m)=0 v(xoa3b.ref)=0 v(xoa3b.ref2)=-7.5 v(xoa3b.t)=0.873493067 v(xoa4.d1)=14.65408875 v(xoa4.d2)=14.65405593 v(xoa4.drv)=0.0003864120585 v(xoa4.fb)=0.0003864120585 v(xoa4.gm)=-6.635430993e-08 v(xoa4.hi)=13.5 v(xoa4.lim)=4.025945524e-06 v(xoa4.ln)=-50 v(xoa4.lo)=-13.5 v(xoa4.lp)=50 v(xoa4.m)=0 v(xoa4.ref)=0 v(xoa4.ref2)=-7.5 v(xoa4.t)=0.6546406928 v(xoa4b.d1)=14.65379605 v(xoa4b.d2)=14.65370944 v(xoa4b.drv)=8.649538421 v(xoa4b.fb)=8.649538421 v(xoa4b.gm)=-0.001509763165 v(xoa4b.hi)=13.5 v(xoa4b.lim)=1.455080064 v(xoa4b.ln)=-50 v(xoa4b.lo)=-13.5 v(xoa4b.lp)=50 v(xoa4b.m)=0 v(xoa4b.ref)=0 v(xoa4b.ref2)=-7.5 v(xoa4b.t)=0.8400230851 v(xoa5a.c1)=14.90086218 v(xoa5a.c2)=14.90086473 v(xoa5a.d)=2.551897559 v(xoa5a.do)=2.551897559 v(xoa5a.e)=-0.4653543091 v(xoa5a.x)=2.551897559 v(xoa5b.c1)=14.90086251 v(xoa5b.c2)=14.90086253 v(xoa5b.d)=0.02252072655 v(xoa5b.do)=0.02252072655 v(xoa5b.e)=-0.5909028696 v(xoa5b.x)=0.02252072655 v(xoa6.d)=-0.0148832764 v(xoa6.do)=-0.0148832764 v(xq7.b)=6.857629702 v(s1)=25.456 v(e1)=-15.36184067 v(e2)=-15.36184067 v(e5)=24.17748185 v(e6)=24.17748185 v(err723)=0.1418982197 v(fb723)=7.149985794 v(lampfeed)=-18.01701995 v(limb)=-15.22003924 v(nbase)=-16.03709056 v(npre)=-15.10817438 v(oa1c1)=-2.141877601 v(oa1c8)=0 v(oa1drv)=-8.685668001 v(oa1p)=-0.0002499785811 v(pbase)=23.49559116 v(ref723)=7.15 v(ref723f)=7.149999984 v(s2)=-25.456 v(seca)=25.20892489 v(secb)=-25.22134409 v(trackref)=-0.0002071407078 v(xc2.x)=24.48323753 v(xc2.z)=24.48323753 v(xc3.x)=-2.450238452e-11 v(xc3.z)=-2.450238452e-11 v(xc5.x)=7.149999984 v(xc5.z)=7.149999984 v(xc7.x)=15.00075698 v(xc7.z)=15.00075698 v(xc8.x)=-1.499867104e-11 v(xc8.z)=-1.499867104e-11 v(xoa1.d)=-8.567510404 v(xoa1.do)=-8.567510404 v(xq3.b)=-9.256213343
+.end
