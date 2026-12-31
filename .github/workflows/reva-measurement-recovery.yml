@@ -1,0 +1,53 @@
+name: Rev A bounded checkpoint recovery
+on:
+  push:
+    branches: [1176-reva-reduced-20shard-validation]
+    paths:
+      - '1176-blue-stripe/validation_reva/recovery-manifest.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  manifest:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.cases.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: cases
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          data=json.load(open('1176-blue-stripe/validation_reva/recovery-manifest.json'))
+          assert 1<=len(data)<=256
+          for x in data:
+              assert 0<=x['shard']<20 and x['phase'] in ('timing','audio','factory') and 0<=x['start'] and 1<=x['count']<=20
+          print('matrix='+json.dumps({'include':data}, separators=(',',':')))
+          PY
+  recovery:
+    needs: manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.manifest.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - run: g++ -O3 -std=c++17 -march=native -fno-math-errno 1176-blue-stripe/reduced_reva/reference_bench.cpp -o reva_reference_bench
+      - name: Recover bounded case range with per-case JSONL checkpoints
+        timeout-minutes: 65
+        run: |
+          mkdir -p recovery
+          python 1176-blue-stripe/validation_reva/recover_measurements.py --shard ${{ matrix.shard }} --phase ${{ matrix.phase }} --start ${{ matrix.start }} --count ${{ matrix.count }} --budget-minutes 45 --bench ./reva_reference_bench --output recovery
+      - name: Preserve checkpoint even if a measurement is interrupted
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recovery-${{ matrix.shard }}-${{ matrix.phase }}-${{ matrix.start }}
+          path: recovery
+          if-no-files-found: warn
