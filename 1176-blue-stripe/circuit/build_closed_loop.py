@@ -84,22 +84,26 @@ def build_library(advanced=True):
 def emit_q1_profiles(lib,mode):
     block=re.search(r'\.subckt GR_CELL SEC CV GR GND.*?\.ends GR_CELL\b',lib,re.S).group()
     (SP/f'stage9_q1_cells_{mode}.lib').write_text('\n'.join(block.replace('GR_CELL','GR_CELL_'+tag).replace('FET_5457_CAND',mdl) for tag,mdl in [('ONSEMI_SYM','FET_5457_ONSEMI_LOW'),('ONSEMI_REGION','FET_5457_NATIVE_REGION'),('ONSEMI_CVREGION','FET_5457_NATIVE_CVREGION')])+'\n')
-def netlist(ratio=4,rotation=.5,output=.5,attack=.95,release=.02,bias=.2088919537907,dbu=-8,frequency=1000,gr=True,psu=False,secondary_rms=32.5,secondary_r=10,step=False,components=True,src='tone',duration=.35,magnetic_loss=False,semiconductor_noise=False,all_buttons=False,native_magnetic=False,ratio_board="original",fet_profile="vendor"):
+def netlist(ratio=4,rotation=.5,output=.5,attack=.95,release=.02,bias=None,dbu=-8,frequency=1000,gr=True,psu=False,secondary_rms=32.5,secondary_r=10,step=False,components=True,src='tone',duration=.35,magnetic_loss=False,semiconductor_noise=False,all_buttons=False,native_magnetic=False,ratio_board="factory_125",fet_profile="vendor",meter_null=.5,meter_zero=.5,meter_tracking=1000,meter_load=3900):
     profiles={'vendor':('GR_CELL',None),'measured_match':('GR_CELL_MATCHED','stage7_selected_fets.lib'),'onsemi_sym':('GR_CELL_ONSEMI_SYM','stage9_q1_fit.lib'),'onsemi_region':('GR_CELL_ONSEMI_REGION','stage9_q1_region.lib'),'onsemi_cvregion':('GR_CELL_ONSEMI_CVREGION','stage9_q1_cvregion.lib')}
     if fet_profile not in profiles: raise ValueError('Unknown FET profile')
     gr_subckt,extra_model=profiles[fet_profile]
-    ratio_boards={'original':'RATIO_LADDERS','documented_pop_mod':'RATIO_POP_MOD','later_blue_stripe_retrofit':'RATIO_BLUE_STRIPE_LATER'}
+    ratio_boards={'original':'RATIO_LADDERS','documented_pop_mod':'RATIO_POP_MOD','later_blue_stripe_retrofit':'RATIO_BLUE_STRIPE_LATER','factory_125':'RATIO_125'}
     if ratio_board not in ratio_boards: raise ValueError('Unknown ratio board')
     ratio_subckt=ratio_boards[ratio_board]
+    factory_125=ratio_board=="factory_125"
+    if bias is None:bias=.13530517879133327 if factory_125 else .2088919537907
+    if factory_125:
+        gr_subckt="GR_CELL_125";extra_model="stage9_q1_region.lib"
     bridge,shunt=pad(rotation)
     amp=2*.775*math.sqrt(2)*10**(dbu/20)
-    a=['Closed loop original Rev A 101-125, circuit reference bench',
+    a=['Closed loop factory Rev A serial 125-216' if factory_125 else 'Closed loop archival Rev A 101-125, circuit reference bench',
        '.include '+('stage5_jfet_noise_fit.lib' if semiconductor_noise=='jfet' else 'stage5_noise_models.lib' if semiconductor_noise else 'models.lib'),'.include stage5_devices.lib',
        '.include '+('stage5_circuit.lib' if components is True else 'stage5_circuit_esr.lib' if components=='esr' else 'circuit.lib'),
        '.include cj_p12.lib','.include '+(('m6_lossfit' if magnetic_loss else 'm6_nonlinear')+('_native' if native_magnetic else '')+'.lib'),
        '.options reltol=0.0005 abstol=1e-11 vntol=1e-7 method=gear maxord=2',
        '.temp 27']
-    if fet_profile=='onsemi_region' and semiconductor_noise:extra_model='stage9_q1_region_noise.lib'
+    if fet_profile=='onsemi_region' and semiconductor_noise and not factory_125:extra_model='stage9_q1_region_noise.lib'
     if extra_model:a.append('.include '+extra_model)
     if fet_profile.startswith('onsemi_'):
         mode='advanced' if components is True else 'esr' if components=='esr' else 'ideal'
@@ -120,20 +124,21 @@ def netlist(ratio=4,rotation=.5,output=.5,attack=.95,release=.02,bias=.208891953
     else:a+=['VPLUS V30 0 30','VMINUS VN10 0 -10']
     a+=[f'XATT INP 0 PRI ATTENUATOR params: RBRIDGE={bridge:.12g} RSHUNT={shunt:.12g}',
         'XT1 PRI 0 SEC 0 T1_CJ_P12','XGR SEC CV GRN 0 '+gr_subckt,
-        'XPRE GRN PAOUT V30 0 PREAMP params: R8VAL=10k C7VAL=1u',
+        'XPRE GRN PAOUT V30 0 '+('PREAMP_125' if factory_125 else 'PREAMP')+' params: R8VAL=10k C7VAL=1u',
         f'R23A PAOUT WIPER {max(.01,250000*(1-output))}',f'R23B WIPER 0 {max(.01,250000*output)}',
-        'XAMP WIPER COL EMIT EMITRET SLATE V30 0 LINEAMP params: C10VAL=1u R30VAL=120k',
+        'XAMP WIPER COL EMIT EMITRET SLATE V30 0 '+('LINEAMP_125 params: C10VAL=1u R30VAL=150k' if factory_125 else 'LINEAMP params: C10VAL=1u R30VAL=120k'),
         'XT2 COL V30 BLUE 0 EMITRET EMIT SLATE 0 '+('T2_5002_M6_LOSSFIT' if magnetic_loss else 'T2_5002_M6_CAND')+' params: REDDY=111290',
         'RLOAD BLUE 0 600',
         'XLAD PAOUT A4 A8 A12 A20 B4 B8 B12 B20 QBIAS VN10 0 '+ratio_subckt,
         f'RSW_A{ratio} A{ratio} SCIN 0.01', f'RSW_B{ratio} B{ratio} THRESH 0.01',
-        'XCONTROL SCIN RECT1 RECT2 V30 0 CONTROLAMP',
-        f'XDET RECT1 RECT2 THRESH QBIAS CV VN10 0 DETECTOR params: ATT={attack} REL={release} BIAS={bias}']
+        'XCONTROL SCIN RECT1 RECT2 V30 0 '+('CONTROLAMP_125' if factory_125 else 'CONTROLAMP'),
+        f'XDET RECT1 RECT2 THRESH QBIAS CV VN10 0 '+('DETECTOR_125' if factory_125 else 'DETECTOR')+f' params: ATT={attack} REL={release} BIAS={bias}']
+    if factory_125:a += [f'XMETER CV V30 VN10 0 METER_125 params: NULL={meter_null} ZERO={meter_zero} R44VAL={meter_tracking} RMETVAL={meter_load}']
     # Original contact set, selected ratio shorts both AC and DC taps.
     # All-buttons ties all taps together, avoiding imposed gain laws.
-    if all_buttons and gr:
+    if all_buttons:
         a=[x for x in a if not x.startswith(('RSW_A','RSW_B'))]
-        a += [f'RSW_A{r} A{r} SCIN .01' for r in (4,8,12,20)]
+        if gr:a += [f'RSW_A{r} A{r} SCIN .01' for r in (4,8,12,20)]
         a += [f'RSW_B{r} B{r} THRESH .01' for r in (4,8,12,20)]
     if not gr:
         # SPDT GR-off switch grounds control-amp input, disconnects ladder.
