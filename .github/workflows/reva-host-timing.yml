@@ -51,10 +51,17 @@ jobs:
           fs=44100; nlead=44100; nburst=round(duration*fs); key=os.environ['SPEC'].replace(',','_')
           candidates=list(pathlib.Path('tested-plugin').rglob('*.vst3'))
           if not candidates: raise RuntimeError('Artifact has no VST3')
-          pluginpath=next((p for p in candidates if p.is_dir()),candidates[0])
-          print('VST3',pluginpath,flush=True)
+          candidates=sorted(candidates,key=lambda p:p.is_dir())
+          print('VST3 candidates',[(str(p),p.is_dir(),p.stat().st_size) for p in candidates],flush=True)
+          print('Files',[(str(p),p.stat().st_size) for p in pathlib.Path('tested-plugin').rglob('*') if p.is_file()],flush=True)
+          def load_actual():
+              errors=[]
+              for pluginpath in candidates:
+                  try: return load_plugin(str(pluginpath.resolve()))
+                  except Exception as exc: errors.append((str(pluginpath),str(exc)))
+              raise RuntimeError(errors)
           def render(inputrot,full):
-              p=load_plugin(str(pluginpath.resolve()))
+              p=load_actual()
               def param(prefix,v):
                   matches=[k for k in p.parameters if k==prefix or k.startswith(prefix+'_')]
                   if len(matches)!=1: raise ValueError((prefix,matches,list(p.parameters)))
