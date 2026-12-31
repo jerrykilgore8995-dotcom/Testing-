@@ -29,8 +29,8 @@ try:
  trim=brentq(lambda r:dc(.001228,r)-dc(-.001228,r),8000,75000)
 except Exception:trim=8483.876
 pr('ALT_TRIM',trim)
-for db in [-60,-40,-20,0,10]:
+for db in [-60,-50,-40,-20,0,10]:
  try:
-  q=go(base(1.228*2**.5*10**(db/20),100,trim),'tran 40u .25 .2 40u','v(out) v(in)')
-  t=np.arange(.22,.25,4e-5);v=np.interp(t,q[:,0],q[:,1]);pr('ALT_RMS',dict(db=db,end=float(q[-1,0]),out=float(v.mean()),ripple_mV=float(np.ptp(v)*1000),in_peak_mV=float(np.max(abs(q[:,2]))*1000)))
+  q=go(base(1.228*2**.5*10**(db/20),100,trim),'tran 40u .9 .8 40u','v(out) v(in)')
+  t=np.arange(.85,.9,4e-5);v=np.interp(t,q[:,0],q[:,1]);pr('ALT_RMS',dict(db=db,end=float(q[-1,0]),out=float(v.mean()),ripple_mV=float(np.ptp(v)*1000),in_peak_mV=float(np.max(abs(q[:,2]))*1000)))
  except Exception as e:pr('ALT_ERR',str(e))
