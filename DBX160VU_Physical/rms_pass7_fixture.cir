@@ -1,0 +1,16 @@
+208 factory low-level balance diagnostic
+.include dbx208_die_pass5.cir
+.include models.lib
+.include period_board_models.lib
+VP VP 0 15
+VN VN 0 -15
+VIN SRC 0 DC 0.0007778174593052024 SIN(0 0.0007778174593052024 100 0 0 90)
+R38 SRC IN 23.2k
+R35 VP OUT 909k
+R36 VP TRIM 38300.0
+R37 0 SYM 1.5meg
+D19 OUT 0 D4148
+C15 CAP 0 22u
+X208 IN OUT CAP TRIM SYM VP VN 0 DBX208
+.options method=gear maxord=1 reltol=1e-3 abstol=1e-10 vntol=1e-5 gmin=1e-9 trtol=10 itl4=150
+.end
