@@ -47,8 +47,8 @@ def main():
             if t[-1]<.29999:raise ValueError('incomplete Q-bias transient')
             tt=np.arange(.25,.30,1e-5);rms=lambda k:np.std(np.interp(tt,t,s.vec(k)))
             return db(rms('v(blue)')),db(rms('v(inp)'))
-        o=brentq(lambda o:actual(1,o)[0]-11,max(.001,o-.08),min(.99,o+.08),xtol=1e-5)
-        b=brentq(lambda b:actual(b,o)[0]-10,0,1,xtol=1e-5)
+        o=brentq(lambda o:actual(1,o)[0]-11,.025,.25,xtol=2e-5)
+        b=brentq(lambda b:actual(b,o)[0]-10,0,1,xtol=2e-5)
         f0=actual(1,o);f1=actual(b,o);kw.update(output=o,bias=b)
         meta['factory_transient_trim']={'output_rotation':o,'bias':b,'reference_dbu':f0[0],'calibrated_dbu':f1[0],'drop_db':f0[0]-f1[0],'loaded_terminal_dbu':f1[1],'passes':abs(f0[0]-f1[0]-1)<=.05 and abs(f1[1])<=.05}
         meta['status']['calibration']='measured'

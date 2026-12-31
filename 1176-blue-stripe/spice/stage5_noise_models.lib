@@ -1,0 +1,9 @@
+* Rev A device model registry. Candidate cards, not fitted original silicon.
+* InterFET CTC-026 generic J2N5457-GEN, vendor sheet.
+.model FET_5457_CAND NJF(VTO=-1.4 BETA=1.1m LAMBDA=2.3m RD=1 RS=1 CGS=4.6p CGD=4p PB=0.5 IS=181f AF=1 FC=0.5 BETATCE=-0.5 N=1 NR=2 XTI=3 VTOTC=-2.5m ALPHA=2.5u VK=150 ISR=1700f KF=0.01f M=0.31 B=1 NLEV=2)
+* National Semiconductor library 2N3707, mirrored card; qualify against vintage datasheet/curves.
+.model BJT_3707_CAND NPN(IS=5.911f XTI=3 EG=1.11 VAF=62.37 BF=535.1 NE=1.311 ISE=5.911f IKF=13.31m XTB=1.5 BR=1.321 NC=2 ISC=0 IKR=0 RC=1.61 CJC=4.017p MJC=.3174 VJC=.75 FC=.5 CJE=4.973p MJE=.4146 VJE=.75 TR=4.708n TF=819.6p ITF=.35 VTF=4 XTF=7 RB=10 KF=1.45256634019e-14 AF=1)
+* Motorola model card mirrored; candidate until checked with vintage curves.
+.model BJT_3053_CAND NPN(IS=71.1f NF=1 BF=260 VAF=113 IKF=.42 ISE=27.3p NE=2 BR=4 NR=1 VAR=20 IKR=.63 RE=73.6m RB=.294 RC=29.4m XTB=1.5 CJE=79.2p VJE=1.1 MJE=.5 CJC=25.5p VJC=.3 MJC=.3 TF=858p TR=596n)
+* 1N914 OnSemi card as reproduced in LTspice; factory CR1 marking resolved.
+.model D_1N914_CAND D(IS=2.52n RS=.568 N=1.752 CJO=4p M=.4 TT=20n)
