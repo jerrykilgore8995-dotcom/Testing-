@@ -1,0 +1,27 @@
+name: Rev A advanced component reference - model card recheck
+on:
+  push:
+    branches: [1176-reva-reduced-20shard-validation]
+    paths:
+      - '1176-blue-stripe/validation_reva/physical_reference.py'
+      - '.github/workflows/reva-physical-reference-recheck.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy
+      - run: sudo apt-get update -qq && sudo apt-get install -y libngspice0
+      - run: python 1176-blue-stripe/validation_reva/physical_reference.py --output physical-reference
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: physical-reference-corrected-model-cards
+          path: physical-reference
