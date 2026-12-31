@@ -1,0 +1,303 @@
+{
+  "attack_setting": 0,
+  "reference_peak_V": 1.0959962764693656,
+  "leading_peak": {
+    "time_us": 16.25,
+    "delta_from_leading_peak_us": 0.0,
+    "amplitude_V": 3.3485003145545362,
+    "delta_reference_db": 9.700825307755114
+  },
+  "first_same_polarity_crest": {
+    "time_us": 65.5,
+    "delta_from_leading_peak_us": 49.25,
+    "amplitude_V": 3.2633753618793593,
+    "delta_reference_db": 9.47715903309209
+  },
+  "same_polarity_minimum": {
+    "time_us": 965.25,
+    "delta_from_leading_peak_us": 949.0,
+    "amplitude_V": 1.3282492202822247,
+    "delta_reference_db": 1.6694098191556725
+  },
+  "absolute_crest_minimum": {
+    "time_us": 941.25,
+    "delta_from_leading_peak_us": 925.0,
+    "amplitude_V": 1.0590127859828777,
+    "delta_reference_db": -0.2981575018263139
+  },
+  "peaks": [
+    {
+      "time_us": 16.25,
+      "delta_from_leading_peak_us": 0.0,
+      "amplitude_V": 3.3485003145545362,
+      "delta_reference_db": 9.700825307755114,
+      "polarity": 1
+    },
+    {
+      "time_us": 41.0,
+      "delta_from_leading_peak_us": 24.75,
+      "amplitude_V": 2.6654858840462707,
+      "delta_reference_db": 7.719346164735258,
+      "polarity": -1
+    },
+    {
+      "time_us": 65.5,
+      "delta_from_leading_peak_us": 49.25,
+      "amplitude_V": 3.2633753618793593,
+      "delta_reference_db": 9.47715903309209,
+      "polarity": 1
+    },
+    {
+      "time_us": 91.0,
+      "delta_from_leading_peak_us": 74.75,
+      "amplitude_V": 2.2196697952711855,
+      "delta_reference_db": 6.1295858725171595,
+      "polarity": -1
+    },
+    {
+      "time_us": 114.75,
+      "delta_from_leading_peak_us": 98.5,
+      "amplitude_V": 2.902382821633396,
+      "delta_reference_db": 8.458912324845146,
+      "polarity": 1
+    },
+    {
+      "time_us": 141.25,
+      "delta_from_leading_peak_us": 125.0,
+      "amplitude_V": 1.8312396905585244,
+      "delta_reference_db": 4.458722280988036,
+      "polarity": -1
+    },
+    {
+      "time_us": 164.5,
+      "delta_from_leading_peak_us": 148.25,
+      "amplitude_V": 2.523629029596711,
+      "delta_reference_db": 7.244328716414984,
+      "polarity": 1
+    },
+    {
+      "time_us": 191.5,
+      "delta_from_leading_peak_us": 175.25,
+      "amplitude_V": 1.5483292385928467,
+      "delta_reference_db": 3.001084727731947,
+      "polarity": -1
+    },
+    {
+      "time_us": 214.25,
+      "delta_from_leading_peak_us": 198.0,
+      "amplitude_V": 2.223906835603112,
+      "delta_reference_db": 6.1461502209805365,
+      "polarity": 1
+    },
+    {
+      "time_us": 241.5,
+      "delta_from_leading_peak_us": 225.25,
+      "amplitude_V": 1.3826644735804219,
+      "delta_reference_db": 2.0181545093715045,
+      "polarity": -1
+    },
+    {
+      "time_us": 264.5,
+      "delta_from_leading_peak_us": 248.25,
+      "amplitude_V": 1.9974221962904457,
+      "delta_reference_db": 5.213215859382007,
+      "polarity": 1
+    },
+    {
+      "time_us": 291.5,
+      "delta_from_leading_peak_us": 275.25,
+      "amplitude_V": 1.2884762525822442,
+      "delta_reference_db": 1.4053467992397968,
+      "polarity": -1
+    },
+    {
+      "time_us": 314.75,
+      "delta_from_leading_peak_us": 298.5,
+      "amplitude_V": 1.8328504256106952,
+      "delta_reference_db": 4.466358920566742,
+      "polarity": 1
+    },
+    {
+      "time_us": 341.5,
+      "delta_from_leading_peak_us": 325.25,
+      "amplitude_V": 1.2306569609657114,
+      "delta_reference_db": 1.0065586771726067,
+      "polarity": -1
+    },
+    {
+      "time_us": 364.75,
+      "delta_from_leading_peak_us": 348.5,
+      "amplitude_V": 1.7133635598939247,
+      "delta_reference_db": 3.8808089466585423,
+      "polarity": 1
+    },
+    {
+      "time_us": 391.25,
+      "delta_from_leading_peak_us": 375.0,
+      "amplitude_V": 1.1919522780342835,
+      "delta_reference_db": 0.7289957861089992,
+      "polarity": -1
+    },
+    {
+      "time_us": 415.0,
+      "delta_from_leading_peak_us": 398.75,
+      "amplitude_V": 1.622260290548086,
+      "delta_reference_db": 3.4062291807069855,
+      "polarity": 1
+    },
+    {
+      "time_us": 441.25,
+      "delta_from_leading_peak_us": 425.0,
+      "amplitude_V": 1.1642665068490012,
+      "delta_reference_db": 0.5248665069729118,
+      "polarity": -1
+    },
+    {
+      "time_us": 465.0,
+      "delta_from_leading_peak_us": 448.75,
+      "amplitude_V": 1.5569943669040638,
+      "delta_reference_db": 3.049559252850356,
+      "polarity": 1
+    },
+    {
+      "time_us": 491.25,
+      "delta_from_leading_peak_us": 475.0,
+      "amplitude_V": 1.1431690313603386,
+      "delta_reference_db": 0.3660274430148363,
+      "polarity": -1
+    },
+    {
+      "time_us": 515.0,
+      "delta_from_leading_peak_us": 498.75,
+      "amplitude_V": 1.5085520636421512,
+      "delta_reference_db": 2.775024492024753,
+      "polarity": 1
+    },
+    {
+      "time_us": 541.25,
+      "delta_from_leading_peak_us": 525.0,
+      "amplitude_V": 1.1263671335057188,
+      "delta_reference_db": 0.23741781869671347,
+      "polarity": -1
+    },
+    {
+      "time_us": 565.25,
+      "delta_from_leading_peak_us": 549.0,
+      "amplitude_V": 1.4709409727547755,
+      "delta_reference_db": 2.5557233327032747,
+      "polarity": 1
+    },
+    {
+      "time_us": 591.25,
+      "delta_from_leading_peak_us": 575.0,
+      "amplitude_V": 1.1125998253232714,
+      "delta_reference_db": 0.13059817479082192,
+      "polarity": -1
+    },
+    {
+      "time_us": 615.25,
+      "delta_from_leading_peak_us": 599.0,
+      "amplitude_V": 1.4409541405809951,
+      "delta_reference_db": 2.3768216122585137,
+      "polarity": 1
+    },
+    {
+      "time_us": 641.25,
+      "delta_from_leading_peak_us": 625.0,
+      "amplitude_V": 1.101102826689386,
+      "delta_reference_db": 0.04037597707587956,
+      "polarity": -1
+    },
+    {
+      "time_us": 665.25,
+      "delta_from_leading_peak_us": 649.0,
+      "amplitude_V": 1.4162560550844934,
+      "delta_reference_db": 2.226654019672189,
+      "polarity": 1
+    },
+    {
+      "time_us": 691.25,
+      "delta_from_leading_peak_us": 675.0,
+      "amplitude_V": 1.091353994754454,
+      "delta_reference_db": -0.036868724425475924,
+      "polarity": -1
+    },
+    {
+      "time_us": 715.25,
+      "delta_from_leading_peak_us": 699.0,
+      "amplitude_V": 1.3955821925279748,
+      "delta_reference_db": 2.098926811620302,
+      "polarity": 1
+    },
+    {
+      "time_us": 741.25,
+      "delta_from_leading_peak_us": 725.0,
+      "amplitude_V": 1.0829936556243154,
+      "delta_reference_db": -0.10366332451294626,
+      "polarity": -1
+    },
+    {
+      "time_us": 765.25,
+      "delta_from_leading_peak_us": 749.0,
+      "amplitude_V": 1.3780431052142346,
+      "delta_reference_db": 1.9890744768406208,
+      "polarity": 1
+    },
+    {
+      "time_us": 791.25,
+      "delta_from_leading_peak_us": 775.0,
+      "amplitude_V": 1.0757547483477365,
+      "delta_reference_db": -0.16191613921101256,
+      "polarity": -1
+    },
+    {
+      "time_us": 815.25,
+      "delta_from_leading_peak_us": 799.0,
+      "amplitude_V": 1.36295015624171,
+      "delta_reference_db": 1.8934179016087822,
+      "polarity": 1
+    },
+    {
+      "time_us": 841.25,
+      "delta_from_leading_peak_us": 825.0,
+      "amplitude_V": 1.0694454048664854,
+      "delta_reference_db": -0.21300919838754218,
+      "polarity": -1
+    },
+    {
+      "time_us": 865.25,
+      "delta_from_leading_peak_us": 849.0,
+      "amplitude_V": 1.3498437208426624,
+      "delta_reference_db": 1.809488239165323,
+      "polarity": 1
+    },
+    {
+      "time_us": 891.25,
+      "delta_from_leading_peak_us": 875.0,
+      "amplitude_V": 1.063913113390383,
+      "delta_reference_db": -0.25805833617879026,
+      "polarity": -1
+    },
+    {
+      "time_us": 915.25,
+      "delta_from_leading_peak_us": 899.0,
+      "amplitude_V": 1.338378659730655,
+      "delta_reference_db": 1.7353984912062397,
+      "polarity": 1
+    },
+    {
+      "time_us": 941.25,
+      "delta_from_leading_peak_us": 925.0,
+      "amplitude_V": 1.0590127859828777,
+      "delta_reference_db": -0.2981575018263139,
+      "polarity": -1
+    },
+    {
+      "time_us": 965.25,
+      "delta_from_leading_peak_us": 949.0,
+      "amplitude_V": 1.3282492202822247,
+      "delta_reference_db": 1.6694098191556725,
+      "polarity": 1
+    }
+  ]
+}
