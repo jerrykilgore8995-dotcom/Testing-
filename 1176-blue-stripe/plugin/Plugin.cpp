@@ -1,5 +1,4 @@
-// Experimental physical-circuit VST3 adapter. The JUCE target has not been
-// built or host-validated in this environment. No synthetic compression law.
+// Physical-circuit VST3 adapter. No synthetic compression law.
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <BinaryData.h>
@@ -87,8 +86,8 @@ public:
    unresolved.store(core->fails());
    double rms=std::sqrt(energy/std::max(1,audio.getNumSamples()));
    vuDb.store(float(20*std::log10(std::max(rms/.775,1e-12))));
-   // Development meter proxy from the physical gain-cell divider. The actual
-   // historical GR-meter bridge and ballistics are not yet ported/validated.
+   // Hairball mode reads the actual GR bridge; non-Hairball mode uses
+   // the development gain-cell proxy.
 #if defined(REVA_HAIRBALL_V114) || defined(REVA_BOUNDED_MODEL)
    meterDb.store(float(20*std::log10(std::max(1.e-6,meterSmooth/(3900.*9.927236447904545e-5)))));
 #else

@@ -1,0 +1,95 @@
+{
+  "diagnostic_ratios_2kHz": [
+    {
+      "vto": -1.58,
+      "beta": 0.00043,
+      "lambda": 0.02,
+      "bias": 0.3691101074,
+      "qbias_drop": 1.000267225
+    },
+    {
+      "ratio": 4,
+      "input_pot": 0.75671875,
+      "onset_gr": 2.998400563,
+      "low_out_dbu": -10.58052077,
+      "high_out_dbu": -6.145988836,
+      "effective_ratio": 4.510002841,
+      "failures": 0
+    },
+    {
+      "ratio": 8,
+      "input_pot": 0.7502148438,
+      "onset_gr": 0.9990129177,
+      "low_out_dbu": -9.102340844,
+      "high_out_dbu": -6.623711086,
+      "effective_ratio": 8.068858031,
+      "failures": 0
+    },
+    {
+      "ratio": 12,
+      "input_pot": 0.75234375,
+      "onset_gr": 1.003167055,
+      "low_out_dbu": -8.935883005,
+      "high_out_dbu": -7.132494178,
+      "effective_ratio": 11.09006349,
+      "failures": 0
+    },
+    {
+      "ratio": 20,
+      "input_pot": 0.77359375,
+      "onset_gr": 1.007371095,
+      "low_out_dbu": -7.238228081,
+      "high_out_dbu": -6.27196755,
+      "effective_ratio": 20.69788042,
+      "failures": 0
+    }
+  ],
+  "meter_fit_20_to_1": {
+    "null": 0.9143874154717793,
+    "zero": 0.5460995303809368,
+    "tracking_ohm": 1729.4711059871515,
+    "idle": [
+      0.387162221477,
+      2.24916977962e-11,
+      -1.59210700266,
+      0.0
+    ],
+    "compressed": [
+      0.122431444268,
+      -0.634194244311,
+      -1.47940225259,
+      0.0
+    ],
+    "residual": [
+      2.2529948081306818e-11,
+      -2.919437368201463e-10,
+      7.497232598733333e-12
+    ],
+    "ref": 0.3871622214682773
+  },
+  "diagnostic_release_track_ohms": 4500000,
+  "production_release_track_ohms": 4000000,
+  "production_fast_test_before_final_meter_seed": {
+    "vto": -1.58,
+    "beta": 0.00043,
+    "lambda": 0.02,
+    "bias": 0.3691101074,
+    "gate_r": 560000,
+    "leak_A": 3e-09,
+    "release": 0,
+    "input_pot": 0.896,
+    "output_pot": 0.0784375,
+    "input_dbu": -9.989186568,
+    "off_dbu": 9.945492702,
+    "gr_db": 9.825305051,
+    "release_ms": 196.25,
+    "failures": 0
+  },
+  "local_native_cpu_before_final_meter_seed": [
+    "Ratio 4 Frequency 2000.000 OS 2 Noise 1 Blocks 24 avg_ms 8.379 CPU_ms 8.384 p95_ms 8.904 worst_ms 9.172 over_budget 0 failures 0 iterations 66951 retries 1 latency_samples 80",
+    "Ratio 8 Frequency 2000.000 OS 2 Noise 1 Blocks 24 avg_ms 8.451 CPU_ms 8.450 p95_ms 9.035 worst_ms 9.474 over_budget 0 failures 0 iterations 69503 retries 2 latency_samples 80",
+    "Ratio 12 Frequency 2000.000 OS 2 Noise 1 Blocks 24 avg_ms 8.376 CPU_ms 8.381 p95_ms 8.913 worst_ms 9.093 over_budget 0 failures 0 iterations 69501 retries 3 latency_samples 80",
+    "Ratio 20 Frequency 2000.000 OS 2 Noise 1 Blocks 24 avg_ms 9.488 CPU_ms 9.494 p95_ms 12.643 worst_ms 22.535 over_budget 3 failures 0 iterations 68924 retries 4 latency_samples 80",
+    "Ratio 0 Frequency 2000.000 OS 2 Noise 1 Blocks 24 avg_ms 10.675 CPU_ms 10.665 p95_ms 10.753 worst_ms 28.908 over_budget 2 failures 0 iterations 86212 retries 37 latency_samples 80"
+  ]
+}

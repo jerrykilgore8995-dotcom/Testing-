@@ -1,0 +1,48 @@
+name: Rev A selected FET Windows VST3
+on:
+  push:
+    branches: [1176-reva-selected-fet]
+    paths: ['.github/workflows/reva-selected-fet.yml']
+  workflow_dispatch:
+jobs:
+  windows-vst3:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure full physical circuit and host test
+        shell: pwsh
+        run: |
+          cmake -S 1176-blue-stripe -B build -A x64 -DBUILD_EXPERIMENTAL_VST3=ON -DBUILD_HAIRBALL_V114=ON -DBUILD_HAIRBALL_PERFORMANCE_TEST=ON
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Compile Windows x64 VST3
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --target BlueStripeCircuitLab_VST3 RevASmoke HairballRealtimeBenchmark --parallel 4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package and run actual VST3 host
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force package | Out-Null
+          $vst = (Resolve-Path 'build/BlueStripeCircuitLab_artefacts/Release/VST3/1176 Blue Stripe.vst3').Path
+          Copy-Item $vst package -Recurse
+          Copy-Item '1176-blue-stripe/SELECTED_FET.md' package
+          Copy-Item '1176-blue-stripe/selected-fet-measurements.json' package
+          & 'build/RevASmoke_artefacts/Release/RevASmoke.exe' $vst | Tee-Object -FilePath package/vst3-smoke.jsonl
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item '1176-RevA-editor.png' package
+      - name: Physical solver performance and timing
+        shell: pwsh
+        run: |
+          foreach ($r in 4,8,12,20,0) {
+            foreach ($os in 2) {
+              & 'build/Release/HairballRealtimeBenchmark.exe' $os 1 4 32 $r 2000 | Tee-Object -FilePath package/native-cpu.txt -Append
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 1176-RevA-Selected-FET-Windows-x64
+          path: package
+          if-no-files-found: error

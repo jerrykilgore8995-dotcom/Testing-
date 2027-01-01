@@ -154,7 +154,7 @@ class Solver {
       const int a=d.n[0],b=d.n[1],c=d.n[2];double current=0;int na=a,nb=b;
       switch(d.kind){
        case Kind::R:{double g=p[1]>0?ctrlG[int(p[1])]:1/p[0];current=(x[a]-x[b])*g;noiseCurrent(a,b,(p[1]>0?controlThermal[int(p[1])]:thermalRms[id])*uniformNoise());break;}
-       case Kind::D:{current=p[0]*ex((x[a]-x[b])/(p[1]*VT));noiseCurrent(a,b,shot(current));break;}
+       case Kind::D:{current=p[0]*ex((x[a]-x[b])/(p[1]*VT));if(p[9]>0&&x[a]<x[b])current-=p[9]*(1-std::exp(std::max(-50.,(x[a]-x[b])/VT)));noiseCurrent(a,b,shot(current));break;}
        case Kind::J:{auto j=reva::channel(x[a],x[b],x[c],{p[0],p[1],p[2]});current=j.i;na=a;nb=c;
           noiseCurrent(a,c,white(std::max(std::abs(j.d_drain),2./3*std::abs(j.d_gate))));
           noiseCurrent(b,c,shot(p[3]*ex((x[b]-x[c])/(p[4]*VT))));noiseCurrent(b,a,shot(p[3]*ex((x[b]-x[a])/(p[4]*VT))));break;}
@@ -236,6 +236,7 @@ class Solver {
        case Kind::PWL:{int lo=int(p[0]),hi=lo+int(p[1])-1;const double y=x[c];while(hi-lo>1){int mid=(lo+hi)/2;if(y<curve[mid][0])hi=mid;else lo=mid;}double g=(curve[hi][1]-curve[lo][1])/(curve[hi][0]-curve[lo][0]);cur(a,b,curve[lo][1]+g*(y-curve[lo][0]));cross<U>(a,b,c,0,g);break;}
        case Kind::D:{D2 w{v,1,0};D2 i=p[0]*expm(w/(p[1]*VT));
          if(p[7]<1e20){double knee=p[7]-p[1]*VT*std::log(p[8]/p[0]);if(v<-knee)i=-p[0]*(1.+expm((0.-w-knee)/(p[1]*VT)));}
+         if constexpr(d.p[9]>0){if(v<0){const double e=std::exp(std::max(-50.,v/VT));i=i+D2{-p[9]*(1-e),p[9]*e/VT,0};}}
          D2 q=depletion(w,p[2],p[3],p[4],p[5])+p[6]*i;auto z=i+dyn(q,id,0);scalar<U>(a,b,z.v,pattern?std::max(z.a,1e-8):z.a);break;}
        case Kind::J:{
          auto z=reva::channel(x[a],x[b],x[c],{p[0],p[1],p[2]});cur(a,c,z.i);mat<U>(a,a,z.d_drain);mat<U>(a,b,z.d_gate);mat<U>(a,c,z.d_source);mat<U>(c,a,-z.d_drain);mat<U>(c,b,-z.d_gate);mat<U>(c,c,-z.d_source);
@@ -507,6 +508,7 @@ class Solver {
  bool initializeControls(double input,double output,double attack,double release,int ratio,bool gr=true,bool all=false){
    setControls(input,output,attack,release,ratio,gr,all);active=&scratch;
    mainsPhase=0;mainsCos=1; dc=true; age=0;
+   std::copy(dcInitial,dcInitial+N,x.begin());
    try {setupOrder();if(!solve(0,400,true)){dc=false;return false;}}
    catch(const std::exception&){dc=false;return false;}
    q1=qNow;iPrev={};last=last2=x;dc=false;age=0;

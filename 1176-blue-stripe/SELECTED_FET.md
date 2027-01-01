@@ -1,0 +1,11 @@
+# Rev A selected FET physical circuit, 0.13
+This is an experimental selected-device Rev A candidate, not a certified recreation of any particular vintage serial number. The Hairball-derived full physical MNA circuit has early Rev A 560k R6 and R7 (stage9_gr_cell.lib documents the selected early network), the documented user attack/timing topology, original ratio board and C1 distortion cancellation. There is no imposed ratio or envelope trajectory.
+
+Q1 and Q11: 2N5457 selected-channel candidate VTO=-1.58 V, BETA=0.00043 A/V², LAMBDA=.02 /V. The Shockley card predicts IDSS 1.40mA at 15V and yfs ~1.77mS, within the published 2N5457 ranges; not an independently measured original U2244. Existing junction capacitance and noise cards retained. Q-bias 0.3691101074 is calibrated for ~1dB drop. The two FD333 rectifiers have a 3nA additional reverse leakage term, the historical datasheet upper bound at 125V; extrapolating this to the low-voltage operating region is unverified. Selected 4.0M electrical release track is -20% relative to the 5M factory pot, not a measured component. Original 4.7M Hairball track is different; this model mixes a documented earlier gate network and Hairball circuit, not an exact serial-number schematic.
+
+Diagnostic native MNA 2x/44.1k results (20dB input increase, 2kHz, 3dB onset at 4:1 and 1dB onset otherwise):
+- 4:1 -> 4.510
+- 8:1 -> 8.069
+- 12:1 -> 11.090
+- 20:1 -> 20.698
+No unrecovered solver failures in these four fixture measurements. These are native diagnostic circuit measurements at low output-pot setting, not independent hardware measurements. Q-bias 1.0003dB. The physical bridge was calibrated for idle 0VU and -10dB indication at the diagnostic compressed condition. Early production test (before final meter and DC seed, 4M track): 9.825dB GR, 196.25ms fast release with 1s hold. Fast release remains program dependent and the 50ms nominal condition has not been independently reproduced. Slow timing, entire distortion/FR/phase and multi-ratio hardware matching remain unverified. CPU measured locally 8-11ms mean but stress blocks can exceed 11.6ms. 4x is not intended for this real-time budget. Actual Windows host and native CPU results are packaged separately. No assertion of 95% accuracy or hard deadline.
