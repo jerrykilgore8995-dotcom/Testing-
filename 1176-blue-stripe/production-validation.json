@@ -231,5 +231,100 @@
     }
   ],
   "stage_thd_1kHz_20_to_1": "GR 0\n2 0.245455 0.00147435\n25 0.0590623 0.0112587\n34 0.0522278 2.5595\n38 0.0261083 2.55545\n43 2.29533 2.65589\n61 0.17738 2.65523\n81 0.310306 2.92385\n94 2.39338 2.63963\nGR 1\n2 0.24536 2.45623e-05\n25 0.058889 0.000189178\n34 0.0170813 0.126225\n38 0.00854067 1.68075\n43 0.749725 0.161711\n61 0.0579359 0.161832\n81 0.102817 0.58831\n94 0.780935 0.15658\n",
-  "limitations": "No independent hardware A/B. Early gate network combined with Hairball topology and selected device parameters. Selected 4M pot, reverse leakage 3nA upper-bound extrapolation. The fast and slow release values miss nominal 50ms/1100ms; 10ms burst result corrected for reported oversampling latency but input window affected by onset. THD is 0.16% under limiting at 1kHz, 2.60% GR off under same drive. Q1 gain cell near cutoff is the primary no-GR distortion source. FR normalized to own 1kHz is not hardware validation."
+  "limitations": "No independent hardware A/B. Early gate network combined with Hairball topology and selected device parameters. Selected 4M pot, reverse leakage 3nA upper-bound extrapolation. The fast and slow release values miss nominal 50ms/1100ms; 10ms burst result corrected for reported oversampling latency but input window affected by onset. THD is 0.16% under limiting at 1kHz, 2.60% GR off under same drive. Q1 gain cell near cutoff is the primary no-GR distortion source. FR normalized to own 1kHz is not hardware validation.",
+  "attack_20kHz_native_1MHz": [
+    {
+      "attack_pot": 1,
+      "ratio": 20,
+      "final_gr_db": 9.767242811,
+      "t63_us_cycle_center": 25,
+      "failures": 0
+    },
+    {
+      "attack_pot": 0,
+      "ratio": 20,
+      "final_gr_db": 9.264532287,
+      "t63_us_cycle_center": 325,
+      "failures": 0
+    }
+  ],
+  "R54_attack_sweep": [
+    {
+      "attack_pot": 1,
+      "r54": 1200,
+      "ratio": 20,
+      "final_gr_db": 9.767208811,
+      "t63_us_cycle_center": 25,
+      "failures": 0
+    },
+    {
+      "attack_pot": 0,
+      "r54": 1200,
+      "ratio": 20,
+      "final_gr_db": 9.218340798,
+      "t63_us_cycle_center": 325,
+      "failures": 0
+    },
+    {
+      "attack_pot": 1,
+      "r54": 12000,
+      "ratio": 20,
+      "final_gr_db": 9.759493471,
+      "t63_us_cycle_center": 75,
+      "failures": 0
+    },
+    {
+      "attack_pot": 0,
+      "r54": 12000,
+      "ratio": 20,
+      "final_gr_db": 9.238712996,
+      "t63_us_cycle_center": 325,
+      "failures": 0
+    }
+  ],
+  "intermodulation_tests": [
+    {
+      "gr": 0,
+      "smpte": 0,
+      "failures": 0,
+      "components_dbc": [
+        -45.0845102,
+        -37.9706255,
+        -38.09411007
+      ]
+    },
+    {
+      "gr": 0,
+      "smpte": 1,
+      "failures": 0,
+      "components_dbc": [
+        -42.45717336,
+        -43.48708505,
+        -25.82980389,
+        -25.82180767
+      ]
+    },
+    {
+      "gr": 1,
+      "smpte": 0,
+      "failures": 0,
+      "components_dbc": [
+        -50.61865424,
+        -57.66307473,
+        -59.52224225
+      ]
+    },
+    {
+      "gr": 1,
+      "smpte": 1,
+      "failures": 0,
+      "components_dbc": [
+        -49.23099217,
+        -52.33023848,
+        -41.5024122,
+        -39.46755402
+      ]
+    }
+  ],
+  "imd_conditions": "Matched source peak 0.684 V; input 0.896, output .0784375, 20:1, fast release; equal 19/20kHz or 60/7kHz at 4:1 amplitude. CCIF components 1k/18k/21k relative RSS carriers; SMPTE 6940/7060/6880/7120 relative 7k carrier. GR state on/off, not matched output level."
 }
