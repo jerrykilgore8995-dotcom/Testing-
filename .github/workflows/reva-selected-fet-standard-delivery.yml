@@ -1,0 +1,39 @@
+name: Rev A selected FET standard optimization verified delivery
+on:
+  push:
+    branches: [1176-reva-selected-fet]
+    paths: ['.github/workflows/reva-selected-fet-standard-delivery.yml']
+  workflow_dispatch:
+jobs:
+  windows-vst3:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure full physical circuit and host test
+        shell: pwsh
+        run: |
+          cmake -S 1176-blue-stripe -B build -A x64 -DBUILD_EXPERIMENTAL_VST3=ON -DBUILD_HAIRBALL_V114=ON -DBUILD_HAIRBALL_PERFORMANCE_TEST=ON
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Compile Windows x64 VST3
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --target BlueStripeCircuitLab_VST3 RevASmoke --parallel 4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package and run actual VST3 host
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force package | Out-Null
+          $vst = (Resolve-Path 'build/BlueStripeCircuitLab_artefacts/Release/VST3/1176 Blue Stripe.vst3').Path
+          Copy-Item $vst package -Recurse
+          Copy-Item '1176-blue-stripe/SELECTED_FET.md' package
+          Copy-Item '1176-blue-stripe/selected-fet-measurements.json' package
+          Copy-Item '1176-blue-stripe/production-validation.json' package
+          & 'build/RevASmoke_artefacts/Release/RevASmoke.exe' $vst | Tee-Object -FilePath package/vst3-smoke.jsonl
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item '1176-RevA-editor.png' package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 1176-RevA-Selected-FET-Standard-Windows-x64
+          path: package
+          if-no-files-found: error
