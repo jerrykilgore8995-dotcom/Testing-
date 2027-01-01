@@ -326,5 +326,26 @@
       ]
     }
   ],
-  "imd_conditions": "Matched source peak 0.684 V; input 0.896, output .0784375, 20:1, fast release; equal 19/20kHz or 60/7kHz at 4:1 amplitude. CCIF components 1k/18k/21k relative RSS carriers; SMPTE 6940/7060/6880/7120 relative 7k carrier. GR state on/off, not matched output level."
+  "imd_conditions": "Matched source peak 0.684 V; input 0.896, output .0784375, 20:1, fast release; equal 19/20kHz or 60/7kHz at 4:1 amplitude. CCIF components 1k/18k/21k relative RSS carriers; SMPTE 6940/7060/6880/7120 relative 7k carrier. GR state on/off, not matched output level.",
+  "noise_output_20Hz_20kHz_dBu": {
+    "rails-only": {
+      "rms_20_20k_volt": 2.8350803171096814e-05,
+      "rms_20_20k_dBu": -88.73472671300135,
+      "60_120_180_dBu": [
+        -114.82850293787827,
+        -99.3864600188231,
+        -124.22135487225074
+      ]
+    },
+    "all": {
+      "rms_20_20k_volt": 0.000837324819720534,
+      "rms_20_20k_dBu": -59.32815475771923,
+      "60_120_180_dBu": [
+        -85.4435339842781,
+        -102.76449689424238,
+        -94.22139115519194
+      ]
+    }
+  },
+  "noise_conditions": "44.1kHz 2x, silent input, input .896, output .0784375, 20:1, fast release, 600ohm load, 2s FFT. Rails-only run disables stochastic device noise but retains rail ripple and circuit startup settling. Noise values are high-gain, not a hardware standard test."
 }
