@@ -7,16 +7,20 @@
 // 120 base samples (4x). The second stage uses the same normalized response.
 namespace native1176 {
 struct Halfband {
- std::array<double,81> up{};std::array<double,161> down{};int ui=0,di=0;
+ // Mirrored histories eliminate modulo operations from the FIR dot products.
+ // Exactly the same 161 taps, sample alignment and arithmetic order.
+ std::array<double,162> up{},even{},odd{};int ui=0,di=0;
  std::array<double,2> interpolate(double x){
-   up[ui]=x;double a=up[(ui+81-40)%81]*2*hb[80],b=0;
-   for(int k=0;k<80;++k)b+=2*hb[2*k+1]*up[(ui+81-k)%81];
-   ui=(ui+1)%81;return {a,b};
+   up[ui]=up[ui+81]=x;const double* u=up.data()+ui+81;
+   double a=u[-40]*2*hb[80],b=0;
+   for(int k=0;k<80;++k)b+=2*hb[2*k+1]*u[-k];
+   if(++ui==81)ui=0;return {a,b};
  }
  double decimate(double a,double b){
-   down[di]=a;double y=hb[80]*down[(di+161-80)%161];
-   for(int k=1;k<160;k+=2)y+=hb[k]*down[(di+161-k)%161];
-   di=(di+1)%161;down[di]=b;di=(di+1)%161;return y;
+   even[di]=even[di+81]=a;
+   double y=hb[80]*even[di+81-40];const double* o=odd.data()+di+81;
+   for(int k=1;k<160;k+=2)y+=hb[k]*o[-(k+1)/2];
+   odd[di]=odd[di+81]=b;if(++di==81)di=0;return y;
  }
 };
 template<class Core> struct Oversampler {

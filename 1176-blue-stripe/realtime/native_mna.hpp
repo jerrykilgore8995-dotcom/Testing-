@@ -139,7 +139,7 @@ class Solver {
      if(devices[id].kind==Kind::R&&devices[id].p[1]==0)thermalRms[id]=std::sqrt(2*1.380649e-23*300.15*rate/devices[id].p[0]);
      sqrtKF[id]=std::sqrt(noiseCards[id][0]);for(int j=0;j<7;j++)noiseWeights[id][j]=noiseCards[id][3+j];
    }
-   (void)power9884();(void)power9956();}
+   (void)power9884();(void)power9956();updateControlNoise();}
  inline void noiseCurrent(int a,int b,double i){if(a)noiseRhs[a]-=i;if(b)noiseRhs[b]+=i;}
  // Sample the stochastic devices once per accepted base integration interval,
  // never inside Newton (that would incorrectly add noise on every iteration).
@@ -153,7 +153,7 @@ class Solver {
       const auto& d=devices[id];const auto* p=d.p;const auto* m=noiseCards[id];
       const int a=d.n[0],b=d.n[1],c=d.n[2];double current=0;int na=a,nb=b;
       switch(d.kind){
-       case Kind::R:{double g=p[1]>0?ctrlG[int(p[1])]:1/p[0];current=(x[a]-x[b])*g;noiseCurrent(a,b,p[1]>0?white(g):thermalRms[id]*uniformNoise());break;}
+       case Kind::R:{double g=p[1]>0?ctrlG[int(p[1])]:1/p[0];current=(x[a]-x[b])*g;noiseCurrent(a,b,(p[1]>0?controlThermal[int(p[1])]:thermalRms[id])*uniformNoise());break;}
        case Kind::D:{current=p[0]*ex((x[a]-x[b])/(p[1]*VT));noiseCurrent(a,b,shot(current));break;}
        case Kind::J:{auto j=reva::channel(x[a],x[b],x[c],{p[0],p[1],p[2]});current=j.i;na=a;nb=c;
           noiseCurrent(a,c,white(std::max(std::abs(j.d_drain),2./3*std::abs(j.d_gate))));
@@ -167,6 +167,9 @@ class Solver {
       if(m[0]>0)noiseCurrent(na,nb,sqrtKF[id]*ampPower(current,m[1])*flickerSample(id));
    }
  }
+ std::array<double,21> controlThermal{};
+ void updateControlNoise(){for(size_t i=0;i<controlThermal.size();++i)controlThermal[i]=std::sqrt(2*1.380649e-23*300.15*std::max(0.,ctrlG[i])*rate);}
+
 #endif
  Mat jac{};
  std::array<std::array<double,2>,ND> q1{};
@@ -389,7 +392,12 @@ class Solver {
  // omitted second-order term is much smaller than integration truncation.
  template<int id> inline void correctCharge(double step){
    constexpr auto &d=devices[id];constexpr int a=d.n[0],b=d.n[1],c=d.n[2];
-   if constexpr(d.kind==Kind::C||d.kind==Kind::CQ||d.kind==Kind::D)qNow[id][0]+=step*qa[id][0]*(delta[a]-delta[b]);
+   // Commit the exact capacitor polynomial at the accepted node voltage.
+   // This preserves charge on C1/C22/C27 and all lossy capacitor branches
+   // rather than accumulating a first-order residual at every Newton step.
+   if constexpr(d.kind==Kind::CQ){const double v=V(a,b);qNow[id][0]=d.p[0]*(v+d.p[1]*v*v+d.p[2]*v*v*v);}
+   if constexpr(d.kind==Kind::C)qNow[id][0]+=step*qa[id][0]*(delta[a]-delta[b]);
+   if constexpr(d.kind==Kind::D)qNow[id][0]+=step*qa[id][0]*(delta[a]-delta[b]);
    if constexpr(d.kind==Kind::L)qNow[id][0]+=step*qa[id][0]*delta[c];
    if constexpr(d.kind==Kind::J){qNow[id][0]+=step*qa[id][0]*(delta[b]-delta[c]);qNow[id][1]+=step*qa[id][1]*(delta[b]-delta[a]);}
    if constexpr(d.kind==Kind::Q){double be=delta[b]-delta[c],bc=delta[b]-delta[a];for(int j=0;j<2;++j)qNow[id][j]+=step*(qa[id][j]*be+qb[id][j]*bc);}
@@ -489,6 +497,9 @@ class Solver {
 #endif
    const int rr[]={4,8,12,20};for(int i=0;i<4;++i){ctrlG[9+i]=(gr&&(all||rr[i]==ratio))?100:0;ctrlG[13+i]=(all||rr[i]==ratio)?100:0;}
    ctrlG[17]=gr?0:1000;age=0;staticValid=false;
+#ifdef REVA_HAIRBALL_V114
+   updateControlNoise();
+#endif
    int ix=(all?4:ratio==4?0:ratio==8?1:ratio==12?2:3)+(gr?0:5);if(plansReady&&planValid[ix])active=&plans[ix];
  }
  // Test/prepare helper: solve the DC operating point for independently
@@ -567,14 +578,22 @@ class Solver {
 #ifdef REVA_HAIRBALL_V114
  // Instrumentation only: keep physical capacitor/inductor charges and
  // current continuity when changing the transient observation step size.
- void enableNoise(bool enabled){noiseEnabled=enabled;noiseRate();}
+ void enableNoise(bool enabled){noiseEnabled=enabled;noiseRate();if(!enabled)noiseRhs.fill(0);}
+ void seedNoise(uint32_t seed){
+   rng=seed?seed:0x9e3779b9u;
+#if defined(__AVX2__) || defined(_M_AVX2)
+   uint32_t q=rng, lanes[8];for(auto& v:lanes){q+=0x9e3779b9u;uint32_t z=q;z=(z^(z>>16))*0x85ebca6bu;z=(z^(z>>13))*0xc2b2ae35u;v=(z^(z>>16));if(!v)v=1;}
+   flickerRng=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(lanes));
+#endif
+   flicker={};noiseRhs.fill(0);
+ }
  void setFactorAge(int n){factorAge=std::max(1,n);age=0;}
  void instrumentRate(double sr){rate=sr;alpha=2*sr;noiseRate();age=0;prevD=prevD2=cor=pwr=0;last=last2=x;}
  double gate()const{return x[gateNode];}
  double inputVolts()const{return x[inputNode];}
  double meterVolts()const{return x[meterPlusNode]-x[meterMinusNode];}
- void setAttackShunt(double r){ctrlG[20]=1/r;age=0;staticValid=false;}
- void setBias(double b){ctrlG[19]=1/std::max(.001,2000*b);age=0;staticValid=false;}
+ void setAttackShunt(double r){ctrlG[20]=1/r;updateControlNoise();age=0;staticValid=false;}
+ void setBias(double b){ctrlG[19]=1/std::max(.001,2000*b);updateControlNoise();age=0;staticValid=false;}
 #endif
  double nodeVoltage(int i)const{return x[i];}
  int fails()const{return failures;}

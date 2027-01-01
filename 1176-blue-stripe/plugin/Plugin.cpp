@@ -3,7 +3,11 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <BinaryData.h>
+#ifdef REVA_BOUNDED_MODEL
+#include "../bounded_reva/reduced_core.hpp"
+#else
 #include "native_mna.hpp"
+#endif
 #include "oversampling.hpp"
 #include <atomic>
 #include <memory>
@@ -43,10 +47,19 @@ public:
    activeOS=val("os")>.5f?4:2;core=std::make_unique<Core>(rate*activeOS);dsp=std::make_unique<OS>(*core,activeOS);
    const int r[]={20,12,8,4,4};int index=juce::jlimit(0,4,int(val("ratio")));
    if(!core->prepareSwitchPlans(val("input"),val("output"),val("attack"),1.-val("release"),r[index],val("gr")>.5,index==4))unresolved.fetch_add(1);
-   #ifdef REVA_HAIRBALL_V114
-   lastNoise=val("noise")>.5f;core->enableNoise(lastNoise);
+   #if defined(REVA_HAIRBALL_V114) || defined(REVA_BOUNDED_MODEL)
+   lastNoise=val("noise")>.5f;
+#if defined(REVA_HAIRBALL_V114)
+   static std::atomic<uint32_t> nextSeed{0x6f4a7c15u};
+   core->seedNoise(nextSeed.fetch_add(0x9e3779b9u,std::memory_order_relaxed));
 #endif
-   meterSmooth=0;setLatencySamples(OS::latency(activeOS));std::fill(std::begin(last),std::end(last),-1.f);
+   core->enableNoise(lastNoise);
+#endif
+   meterSmooth=0;
+#if defined(REVA_HAIRBALL_V114)
+   meterSmooth=core->meterVolts();
+#endif
+   setLatencySamples(OS::latency(activeOS));std::fill(std::begin(last),std::end(last),-1.f);
  }
  void releaseResources()override{dsp.reset();core.reset();}
  void processBlock(juce::AudioBuffer<float>& audio,juce::MidiBuffer&)override{
@@ -58,14 +71,14 @@ public:
      std::copy(values,values+7,last);
    }
    auto* x=audio.getWritePointer(0);double energy=0;
-#ifdef REVA_HAIRBALL_V114
+#if defined(REVA_HAIRBALL_V114) || defined(REVA_BOUNDED_MODEL)
    bool noise=val("noise")>.5f;if(noise!=lastNoise){core->enableNoise(noise);lastNoise=noise;}
    const double coeff=1.-std::exp(-1./(.065*getSampleRate()));
 #endif
    for(int i=0;i<audio.getNumSamples();++i){
       // The real input source has Thevenin amplitude twice matched terminal volts.
       double y=dsp->process(2*fsVolts*x[i]);energy+=y*y;x[i]=float(y/fsVolts);
-#ifdef REVA_HAIRBALL_V114
+#if defined(REVA_HAIRBALL_V114) || defined(REVA_BOUNDED_MODEL)
       // Actual bridge current, with a mechanical VU response; tracking is
       // a nominal trim and is not claimed as hardware-calibrated.
       meterSmooth+=coeff*(core->meterVolts()-meterSmooth);
@@ -76,7 +89,7 @@ public:
    vuDb.store(float(20*std::log10(std::max(rms/.775,1e-12))));
    // Development meter proxy from the physical gain-cell divider. The actual
    // historical GR-meter bridge and ballistics are not yet ported/validated.
-#ifdef REVA_HAIRBALL_V114
+#if defined(REVA_HAIRBALL_V114) || defined(REVA_BOUNDED_MODEL)
    meterDb.store(float(20*std::log10(std::max(1.e-6,meterSmooth/(3900.*9.927236447904545e-5)))));
 #else
    auto q=reva::channel(.001,core->cv(),0,reva::onsemi_region);

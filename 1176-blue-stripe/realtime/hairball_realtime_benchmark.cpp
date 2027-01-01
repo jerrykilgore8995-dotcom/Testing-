@@ -24,7 +24,8 @@ int main(int argc,char**argv){
   core->enableNoise(noise);
 #ifndef HAIRBALL_REFERENCE_BENCH
   core->setFactorAge(argc>3?atoi(argv[3]):4);
-#endifOS dsp(*core,factor);
+#endif
+  OS dsp(*core,factor);
   double meter=0,coeff=1.-std::exp(-1./(.065*sr));int n=0;
   std::vector<double> ms;float samples[B];double energy=0;
   std::ofstream trace;if(argc>7){trace.open(argv[7]);trace<<std::setprecision(10);}
