@@ -506,11 +506,22 @@ class Solver {
  // Test/prepare helper: solve the DC operating point for independently
  // started knob settings; may allocate, must run off audio thread.
  bool initializeControls(double input,double output,double attack,double release,int ratio,bool gr=true,bool all=false){
+   const auto previous=x;
    setControls(input,output,attack,release,ratio,gr,all);active=&scratch;
    mainsPhase=0;mainsCos=1; dc=true; age=0;
-   std::copy(dcInitial,dcInitial+N,x.begin());
-   try {setupOrder();if(!solve(0,400,true)){dc=false;return false;}}
-   catch(const std::exception&){dc=false;return false;}
+   bool solved=false;
+   for(int attempt=0;attempt<3&&!solved;++attempt){
+#ifdef REVA_HAIRBALL_V114
+      const int ix=(all?4:ratio==4?0:ratio==8?1:ratio==12?2:3)+(gr?0:5);
+      const double* seed=attempt==0?switchDC[ix]:attempt==1?dcInitial:previous.data();
+#else
+      const double* seed=attempt==0?dcInitial:previous.data();
+#endif
+      std::copy(seed,seed+N,x.begin());age=0;staticValid=false;
+      try {setupOrder();solved=solve(0,400,true);}
+      catch(const std::exception&){solved=false;}
+   }
+   if(!solved){dc=false;x=previous;return false;}
    q1=qNow;iPrev={};last=last2=x;dc=false;age=0;
    try {setupOrder();}catch(const std::exception&){return false;}
    return true;

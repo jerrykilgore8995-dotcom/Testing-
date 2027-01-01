@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(BlueStripeCircuitLab VERSION 0.13.0 LANGUAGES CXX)
+project(BlueStripeCircuitLab VERSION 0.13.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 add_executable(RevABenchmark realtime/oversample_benchmark.cpp)
 if(MSVC)

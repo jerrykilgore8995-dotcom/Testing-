@@ -53,7 +53,7 @@
         "lambda": 0.02,
         "bias": 0.3691101074,
         "gate_r": 560000,
-        "leak_A": 3e-09,
+        "leak_A": 3e-9,
         "release": 0,
         "input_pot": 0.896,
         "output_pot": 0.0784375,
@@ -70,7 +70,7 @@
         "lambda": 0.02,
         "bias": 0.3691101074,
         "gate_r": 560000,
-        "leak_A": 3e-09,
+        "leak_A": 3e-9,
         "release": 0,
         "input_pot": 0.896,
         "output_pot": 0.0784375,
@@ -87,7 +87,7 @@
         "lambda": 0.02,
         "bias": 0.3691101074,
         "gate_r": 560000,
-        "leak_A": 3e-09,
+        "leak_A": 3e-9,
         "release": 0,
         "input_pot": 0.896,
         "output_pot": 0.0784375,
@@ -105,7 +105,7 @@
       "lambda": 0.02,
       "bias": 0.3691101074,
       "gate_r": 560000,
-      "leak_A": 3e-09,
+      "leak_A": 3e-9,
       "release": 1,
       "input_pot": 0.89,
       "output_pot": 0.0784375,
@@ -157,7 +157,7 @@
       "phase_deg": -0.40554003,
       "failures": 0,
       "retries": 0,
-      "normalized_gain_db": 0.0
+      "normalized_gain_db": 0
     },
     {
       "ratio": 20,
@@ -171,7 +171,7 @@
       "phase_deg": -0.2642191576,
       "failures": 0,
       "retries": 1,
-      "normalized_gain_db": 0.0
+      "normalized_gain_db": 0
     },
     {
       "ratio": 20,
@@ -329,7 +329,7 @@
   "imd_conditions": "Matched source peak 0.684 V; input 0.896, output .0784375, 20:1, fast release; equal 19/20kHz or 60/7kHz at 4:1 amplitude. CCIF components 1k/18k/21k relative RSS carriers; SMPTE 6940/7060/6880/7120 relative 7k carrier. GR state on/off, not matched output level.",
   "noise_output_20Hz_20kHz_dBu": {
     "rails-only": {
-      "rms_20_20k_volt": 2.8350803171096814e-05,
+      "rms_20_20k_volt": 0.000028350803171096814,
       "rms_20_20k_dBu": -88.73472671300135,
       "60_120_180_dBu": [
         -114.82850293787827,
@@ -347,5 +347,71 @@
       ]
     }
   },
-  "noise_conditions": "44.1kHz 2x, silent input, input .896, output .0784375, 20:1, fast release, 600ohm load, 2s FFT. Rails-only run disables stochastic device noise but retains rail ripple and circuit startup settling. Noise values are high-gain, not a hardware standard test."
+  "noise_conditions": "44.1kHz 2x, silent input, input .896, output .0784375, 20:1, fast release, 600ohm load, 2s FFT. Rails-only run disables stochastic device noise but retains rail ripple and circuit startup settling. Noise values are high-gain, not a hardware standard test.",
+  "previous_windows_build_0_13_0": {
+    "vst3_host": [
+      {
+        "ratio_index": 0,
+        "os": 2,
+        "latency_samples": 80,
+        "mean_ms": 12.7877,
+        "p95_ms": 17.5263,
+        "max_ms": 18.8339,
+        "over_deadline": 40,
+        "output_energy": 38.7442
+      },
+      {
+        "ratio_index": 1,
+        "os": 2,
+        "latency_samples": 80,
+        "mean_ms": 12.634,
+        "p95_ms": 15.9632,
+        "max_ms": 16.6286,
+        "over_deadline": 40,
+        "output_energy": 92.8244
+      },
+      {
+        "ratio_index": 2,
+        "os": 2,
+        "latency_samples": 80,
+        "mean_ms": 12.3994,
+        "p95_ms": 15.6791,
+        "max_ms": 17.3478,
+        "over_deadline": 54,
+        "output_energy": 63.493
+      },
+      {
+        "ratio_index": 3,
+        "os": 2,
+        "latency_samples": 80,
+        "mean_ms": 11.4508,
+        "p95_ms": 12.7882,
+        "max_ms": 13.9723,
+        "over_deadline": 41,
+        "output_energy": 77.0584
+      },
+      {
+        "ratio_index": 4,
+        "os": 2,
+        "latency_samples": 80,
+        "mean_ms": 13.5063,
+        "p95_ms": 16.8754,
+        "max_ms": 18.2941,
+        "over_deadline": 55,
+        "output_energy": 18.3419
+      }
+    ],
+    "native_benchmark_first_ratio": [
+      "Ratio 4 Frequency 2000.000 OS 2 Noise 1 Blocks 32 avg_ms 10.230 CPU_ms 10.219 p95_ms 10.864 worst_ms 11.013 over_budget 0 failures 0 iterations 75550 retries 1 latency_samples 80"
+    ],
+    "native_benchmark_failed_exit": 1,
+    "reason": "Native test failed at the next cold-start ratio initialization; actual host processing passed. Package upload was skipped."
+  },
+  "local_host_equivalent_stress_before_seed_correction": [
+    "ratio 20 mean 10.0322 p95 12.0877 max 13.0061 over 8 failures 0 energy 7376.1429",
+    "ratio 12 mean 10.3758 p95 12.7293 max 13.3333 over 22 failures 0 energy 17673.2815",
+    "ratio 8 mean 9.5275 p95 10.8913 max 12.3036 over 1 failures 0 energy 12088.3633",
+    "ratio 4 mean 9.4289 p95 10.5482 max 10.9149 over 0 failures 0 energy 14671.1208",
+    "ratio 0 mean 10.7961 p95 12.5704 max 25.8465 over 14 failures 0 energy 3490.0137"
+  ]
 }
