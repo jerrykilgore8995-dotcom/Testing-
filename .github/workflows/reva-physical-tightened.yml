@@ -1,8 +1,8 @@
-name: Rev A physical tightened ClangCL performance gate
+name: Rev A reduced Schur complement performance gate
 on:
   push:
     branches: [1176-reva-physical-tightened]
-    paths: ['.github/workflows/reva-physical-tightened.yml']
+    paths: ['.github/workflows/reva-physical-tightened.yml', '1176-blue-stripe/realtime/**', '1176-blue-stripe/plugin/**']
   workflow_dispatch:
 jobs:
   windows-vst3:
