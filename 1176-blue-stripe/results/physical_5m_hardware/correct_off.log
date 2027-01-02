@@ -1,0 +1,5 @@
+bias0 -1.04918 bias1 -1.7847
+cal 0 0.85 0.08 2.192 0.780097 0.123881 0.314609 failures=0
+cal 1 0.827461 0.08 2.17768 0.773285 0.100032 0.281616 failures=0
+THD K2-K10 at output 7.04687%
+solver failures 0 fallbacks 3 input 0.827461 output 0.0559743 source peak 2.17768

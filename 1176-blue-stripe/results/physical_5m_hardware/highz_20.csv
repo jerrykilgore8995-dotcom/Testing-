@@ -1,0 +1,10 @@
+test,ratio,point,target_v,model_v,signed_error_pct
+fixture,20,XLR_input,0.775,0.77334341,-0.21375393
+fixture,20,TP1,0.1,0.1000163,0.016298972
+sidechain,20,TP22,0.38,0.4189902,10.26058
+sidechain,20,Q7_base,0.377,0.41798433,10.871175
+sidechain,20,Q8_base,3.62,3.6903415,1.9431359
+sidechain,20,Q9_base,0.43,0.46745235,8.7098481
+sidechain,20,Q10_base,3.68,3.6409774,-1.0603965
+sidechain,20,CR3_anode,3.65,3.6778837,0.76393765
+threshold,20,TP21,-5.85,-6.0004318,-2.5714837
