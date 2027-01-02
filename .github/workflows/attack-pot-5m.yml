@@ -1,4 +1,4 @@
-name: Nominal 5M attack endpoints
+name: Nominal 5M factory crest attack test
 on:
   push:
     branches: [1176-reva-physical-tightened]
@@ -37,7 +37,7 @@ jobs:
           New-Item -ItemType Directory -Force evidence | Out-Null
           $p='1176-blue-stripe/realtime/hairball_factory_native.cpp'
           $s=Get-Content $p -Raw
-          $s=$s.Replace('mode!="off"&&mode!="bias"','mode!="off"&&mode!="attackoff"&&mode!="bias"').Replace('mode=="attack"?','(mode=="attack"||mode=="attackoff")?').Replace('if(mode=="attack"){','if(mode=="attack"||mode=="attackoff"){').Replace('hold+.001','hold+.005')
+          $s=$s.Replace('mode!="off"&&mode!="bias"','mode!="off"&&mode!="attackoff"&&mode!="bias"').Replace('mode=="attack"?','(mode=="attack"||mode=="attackoff")?').Replace('if(mode=="attack"){','if(mode=="attack"||mode=="attackoff"){')
           Set-Content $p $s
           cmake --build build --config Release --target HairballFactoryNative --parallel 4
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -48,12 +48,20 @@ jobs:
             }
             $on=@(Import-Csv "evidence/$att-attack.csv")
             $off=@(Import-Csv "evidence/$att-attackoff.csv")
-            for ($k=0;$k -lt 100;$k++) {
-              $lo=$k/20000.0; $hi=($k+1)/20000.0
-              $p1=($on | Where-Object { [double]$_.time -ge $lo -and [double]$_.time -lt $hi } | ForEach-Object { [math]::Abs([double]$_.output_rms) } | Measure-Object -Maximum).Maximum
-              $p0=($off | Where-Object { [double]$_.time -ge $lo -and [double]$_.time -lt $hi } | ForEach-Object { [math]::Abs([double]$_.output_rms) } | Measure-Object -Maximum).Maximum
-              if ($p0 -gt 0 -and $p1 -gt 0) { Write-Host "attack=$att time_us=$($lo*1e6) GR_dB=$([math]::Round(20*[math]::Log10($p0/$p1),4))" }
+            $peaks=@()
+            for ($k=1;$k -lt $on.Count-1;$k++) {
+              $t=[double]$on[$k].time
+              if ($t -lt 0 -or $t -ge .001) { continue }
+              $v=[math]::Abs([double]$on[$k].output_rms)
+              if ($v -ge [math]::Abs([double]$on[$k-1].output_rms) -and $v -gt [math]::Abs([double]$on[$k+1].output_rms)) {
+                $peaks+= [pscustomobject]@{time_us=$t*1e6;peak=$v}
+              }
             }
+            $peaks | Export-Csv -NoTypeInformation "evidence/$att-crests.csv"
+            $first=$peaks | Select-Object -First 1
+            $min=$peaks | Sort-Object peak | Select-Object -First 1
+            Write-Host "attack=$att first_us=$($first.time_us) minimum_us=$($min.time_us) crest_interval_us=$($min.time_us-$first.time_us) minimum_peak=$($min.peak)"
+
           }
       - uses: actions/upload-artifact@v4
         if: always()
