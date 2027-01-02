@@ -174,7 +174,7 @@ class Solver {
  Mat jac{};
  std::array<std::array<double,2>,ND> q1{};
  std::array<std::array<double,2>,ND> qNow{},qa{},qb{},iPrev{};
- struct Plan {std::vector<Step> order;std::vector<int> reset;int staticCount=0;};
+ struct Plan {std::vector<Step> order;std::vector<int> reset;int staticCount=0;std::vector<int> dynamicReset;};
  Mat staticJac{};Plan* staticPlan=nullptr;double staticAlpha=-1;bool staticDc=false;bool staticValid=false;
  Plan scratch;std::array<Plan,10> plans;std::array<bool,10> planValid{};Plan* active=&scratch;bool plansReady=false;
  double rate=0,alpha=0,mainsPhase=0,mainsCos=1;double prevInput=0,prevD=0,prevD2=0,cor=0,pwr=0;
@@ -289,7 +289,7 @@ class Solver {
    }
    // All entries in static-prefix rows/columns and static Schur updates are
    // stored. Nonlinear stamps are added only to the remaining submatrix.
-   for(size_t i=0;i<active->reset.size();i++)staticJac[i]=jac[active->reset[i]];staticPlan=active;staticAlpha=alpha;staticDc=dc;staticValid=true;
+   for(size_t i=0;i<active->dynamicReset.size();i++)staticJac[i]=jac[active->dynamicReset[i]];staticPlan=active;staticAlpha=alpha;staticDc=dc;staticValid=true;
  }
  bool usingStatic=false;
  void stamp(double input,bool pattern=false,bool update=true,bool raw=false){
@@ -298,7 +298,7 @@ class Solver {
      usingStatic=!raw&&!pattern&&!active->reset.empty();
      if(usingStatic&&(!staticValid||staticPlan!=active||staticAlpha!=alpha||staticDc!=dc))prepareStaticJac();
      usingStatic=usingStatic&&staticValid;
-     if(usingStatic){size_t i=0;for(int k:active->reset)jac[k]=staticJac[i++];}
+     if(usingStatic){size_t i=0;for(int k:active->dynamicReset)jac[k]=staticJac[i++];}
      else if(active->reset.empty()||pattern||raw)jac.fill(0);else for(int k:active->reset)jac[k]=0;
    }
    rhs.fill(0);
@@ -314,7 +314,7 @@ class Solver {
  // Markowitz symbolic sparse elimination; structural matching is based on
  // a nonzero Jacobian pattern. Pivots are selected once, not in process().
  void setupOrder(){
-   active->order.clear();active->reset.clear();active->staticCount=0;staticValid=false;
+   active->order.clear();active->reset.clear();active->dynamicReset.clear();active->staticCount=0;staticValid=false;
    stamp(0,true,true,true);
    std::array<bool,N> activeR{},activeC{};activeR.fill(true);activeC.fill(true);
    std::array<bool,N*N> pat{};for(int k=0;k<N*N;++k)pat[k]=jac[k]!=0; stamp(0,false,true,true); for(int k=0;k<N*N;++k)pat[k]=pat[k]||jac[k]!=0;
@@ -343,6 +343,9 @@ class Solver {
      s.lower.resize(s.rows.size());s.upper.resize(s.cols.size());active->order.push_back(std::move(s));activeR[pr]=false;activeC[pc]=false;
    }
    for(int k=0;k<N*N;++k)if(pat[k])active->reset.push_back(k);
+   std::array<bool,N> eliminatedR{},eliminatedC{};
+   for(int k=0;k<active->staticCount;++k){eliminatedR[active->order[k].r]=true;eliminatedC[active->order[k].c]=true;}
+   for(int k:active->reset)if(!eliminatedR[k/N]&&!eliminatedC[k%N])active->dynamicReset.push_back(k);
  }
  static inline void eliminateRow(double* row,const int* c,const double* u,int n,double z){
    // Most Markowitz rows have <=4 fill positions. Unrolled small cases
