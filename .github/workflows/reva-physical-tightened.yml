@@ -1,4 +1,4 @@
-name: Rev A physical tightened Windows VST3
+name: Rev A physical tightened Windows VST3 performance gate
 on:
   push:
     branches: [1176-reva-physical-tightened]
@@ -13,7 +13,7 @@ jobs:
       - name: Configure full physical circuit and host test
         shell: pwsh
         run: |
-          cmake -S 1176-blue-stripe -B build -A x64 -DBUILD_EXPERIMENTAL_VST3=ON -DBUILD_HAIRBALL_V114=ON -DBUILD_HAIRBALL_PERFORMANCE_TEST=ON
+          cmake -S 1176-blue-stripe -B build -A x64 -DBUILD_EXPERIMENTAL_VST3=ON -DBUILD_HAIRBALL_V114=ON -DBUILD_HAIRBALL_PERFORMANCE_TEST=ON -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=ON
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Compile Windows x64 VST3
         shell: pwsh
@@ -44,8 +44,36 @@ jobs:
             & 'build/Release/HairballFactoryNative.exe' 2 $release 1 release | Out-File -Encoding utf8 $trace
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Screen Jacobian reuse optimization candidates (native only)
+        shell: pwsh
+        run: |
+          foreach ($age in 6,8,12,16) {
+            foreach ($r in 4,8,12,20,0) {
+              "FactorAge $age" | Out-File package/factor-age-screen.txt -Append
+              & 'build/Release/HairballRealtimeBenchmark.exe' 2 1 $age 128 $r 2000 | Tee-Object -FilePath package/factor-age-screen.txt -Append
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+          }
+      - name: Enforce actual hosted VST3 deadline
+        shell: pwsh
+        run: |
+          $rows = @(Get-Content package/vst3-smoke.jsonl | Where-Object { $_ -match '"ratio_index"' } | ForEach-Object { $_ | ConvertFrom-Json })
+          $rows = @($rows | Where-Object { $_.os -eq 2 })
+          if (@($rows.ratio_index | Sort-Object -Unique).Count -ne 5) { throw 'Missing ratio coverage' }
+          $bad = @($rows | Where-Object { $_.max_ms -gt 11.6 -or $_.over_deadline -gt 0 })
+          if ($bad.Count) { throw "Hosted VST3 failed deadline in $($bad.Count) ratio states" }
       - uses: actions/upload-artifact@v4
+        if: success()
         with:
-          name: 1176-RevA-Physical-Tightened-Windows-x64
+          name: 1176-RevA-Physical-LTO-Deadline-Passed-Windows-x64
           path: package
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: 1176-RevA-LTO-performance-evidence
+          path: |
+            package/*.txt
+            package/*.jsonl
+            package/*.csv
+          if-no-files-found: warn
