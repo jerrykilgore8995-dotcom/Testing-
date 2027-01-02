@@ -1,4 +1,4 @@
-name: Rev A physical tightened Windows VST3 performance gate
+name: Rev A physical tightened ClangCL performance gate
 on:
   push:
     branches: [1176-reva-physical-tightened]
@@ -13,7 +13,7 @@ jobs:
       - name: Configure full physical circuit and host test
         shell: pwsh
         run: |
-          cmake -S 1176-blue-stripe -B build -A x64 -DBUILD_EXPERIMENTAL_VST3=ON -DBUILD_HAIRBALL_V114=ON -DBUILD_HAIRBALL_PERFORMANCE_TEST=ON -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=ON
+          cmake -S 1176-blue-stripe -B build -A x64 -T ClangCL -DBUILD_EXPERIMENTAL_VST3=ON -DBUILD_HAIRBALL_V114=ON -DBUILD_HAIRBALL_PERFORMANCE_TEST=ON
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Compile Windows x64 VST3
         shell: pwsh
@@ -65,13 +65,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: 1176-RevA-Physical-LTO-Deadline-Passed-Windows-x64
+          name: 1176-RevA-Physical-Clang-Deadline-Passed-Windows-x64
           path: package
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: 1176-RevA-LTO-performance-evidence
+          name: 1176-RevA-Clang-performance-evidence
           path: |
             package/*.txt
             package/*.jsonl
