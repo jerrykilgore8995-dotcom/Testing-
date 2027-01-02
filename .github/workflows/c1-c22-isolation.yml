@@ -1,0 +1,68 @@
+name: C1 C22 isolated release diagnosis
+on:
+  push:
+    branches: [1176-reva-physical-tightened]
+    paths: ['.github/workflows/c1-c22-isolation.yml']
+  workflow_dispatch:
+jobs:
+  timing:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        c1: [physical, ideal, open]
+        c22: [physical, ideal220]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 96bcd3537cb014e1f2fbd160ac3b46b1dfda4eb9
+      - name: Isolate capacitor variants
+        shell: pwsh
+        run: |
+          $p='1176-blue-stripe/realtime/netlist_hairball_v114.hpp'
+          $s=Get-Content $p -Raw
+          if ('${{ matrix.c1 }}' -ne 'physical') {
+            $replacement="{Kind::R,{35,0},{1,0}},`n{Kind::R,{37,0},{1,0}},"
+            if ('${{ matrix.c1 }}' -eq 'ideal') { $replacement += "`n{Kind::C,{34,36},{1.5e-7,0,0}}," }
+            $pattern='\{Kind::R,\{34,35\},[^\r\n]+\r?\n\{Kind::CQ,\{35,36\},[^\r\n]+\r?\n\{Kind::R,\{35,37\},[^\r\n]+\r?\n\{Kind::C,\{37,36\},[^\r\n]+\r?\n\{Kind::R,\{35,36\},[^\r\n]+'
+            if ($s -notmatch $pattern) { throw 'C1 not found' }
+            $s=$s -replace $pattern,$replacement
+            if ('${{ matrix.c1 }}' -eq 'open') { $s=$s.Replace('{Kind::R,{36,38},{2200000,0}},','{Kind::R,{36,0},{1,0}},').Replace('{Kind::RV,{36,38},{2200000,0.000234242268082}},','') }
+          }
+          if ('${{ matrix.c22 }}' -eq 'ideal220') {
+            $pattern='\{Kind::R,\{33,39\},[^\r\n]+\r?\n\{Kind::CQ,\{39,0\},[^\r\n]+\r?\n\{Kind::R,\{39,40\},[^\r\n]+\r?\n\{Kind::C,\{40,0\},[^\r\n]+\r?\n\{Kind::R,\{39,0\},[^\r\n]+'
+            if ($s -notmatch $pattern) { throw 'C22 not found' }
+            $s=$s -replace $pattern,"{Kind::R,{39,0},{1,0}},`n{Kind::R,{40,0},{1,0}},`n{Kind::C,{33,0},{2.2e-7,0,0}},"
+          }
+          Set-Content $p $s
+      - name: Build native timing bench
+        shell: pwsh
+        run: |
+          cmake -S 1176-blue-stripe -B build -A x64 -DBUILD_EXPERIMENTAL_VST3=ON -DBUILD_HAIRBALL_V114=ON -DBUILD_HAIRBALL_PERFORMANCE_TEST=ON
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --target HairballFactoryNative --parallel 4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Measure release and references
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          foreach ($r in 0,1) {
+            foreach ($mode in 'off','low','release') {
+              & build/Release/HairballFactoryNative.exe 2 $r 1 $mode | Out-File -Encoding utf8 "evidence/$r-$mode.csv"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            $off=@(Import-Csv "evidence/$r-off.csv")
+            $low=@(Import-Csv "evidence/$r-low.csv")
+            $rel=@(Import-Csv "evidence/$r-release.csv")
+            $ref=($off | Select-Object -Last 50 | Measure-Object output_rms -Average).Average
+            $final=($low | Select-Object -Last 50 | Measure-Object output_rms -Average).Average
+            $high=($rel | Where-Object { [double]$_.time -gt .95 -and [double]$_.time -lt 1 } | Measure-Object output_rms -Average).Average
+            $cross=$rel | Where-Object { [double]$_.time -ge 1 -and [double]$_.output_rms -ge (.6321205588*$final) } | Select-Object -First 1
+            Write-Host "C1=${{ matrix.c1 }} C22=${{ matrix.c22 }} release=$r GR=$([math]::Round(20*[math]::Log10($ref/$high),3)) release_ms=$(if ($cross) { 1000*([double]$cross.time-1) } else { 'no crossing' })"
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timing-${{ matrix.c1 }}-${{ matrix.c22 }}
+          path: evidence
