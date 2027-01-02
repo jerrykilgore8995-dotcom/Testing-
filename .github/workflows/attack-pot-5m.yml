@@ -1,0 +1,62 @@
+name: Nominal 5M attack endpoints
+on:
+  push:
+    branches: [1176-reva-physical-tightened]
+    paths: ['.github/workflows/attack-pot-5m.yml']
+  workflow_dispatch:
+jobs:
+  timing:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        pot: [5000000]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 96bcd3537cb014e1f2fbd160ac3b46b1dfda4eb9
+      - name: Set release pot only
+        shell: pwsh
+        run: |
+          $p='1176-blue-stripe/realtime/netlist_hairball_v114.hpp'
+          $s=Get-Content $p -Raw
+          if (-not $s.Contains('releaseTrack=4700000') -or -not $s.Contains('{Kind::R,{160,125},{4700000,8}},')) { throw 'Release pot not found' }
+          $s=$s.Replace('releaseTrack=4700000','releaseTrack=${{ matrix.pot }}').Replace('{Kind::R,{160,125},{4700000,8}},','{Kind::R,{160,125},{${{ matrix.pot }},8}},')
+          Set-Content $p $s
+      - name: Build native timing bench
+        shell: pwsh
+        run: |
+          cmake -S 1176-blue-stripe -B build -A x64 -DBUILD_EXPERIMENTAL_VST3=ON -DBUILD_HAIRBALL_V114=ON -DBUILD_HAIRBALL_PERFORMANCE_TEST=ON
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --target HairballFactoryNative --parallel 4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Measure attack endpoints at audio output
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          $p='1176-blue-stripe/realtime/hairball_factory_native.cpp'
+          $s=Get-Content $p -Raw
+          $s=$s.Replace('mode!="off"&&mode!="bias"','mode!="off"&&mode!="attackoff"&&mode!="bias"').Replace('mode=="attack"?','(mode=="attack"||mode=="attackoff")?').Replace('if(mode=="attack"){','if(mode=="attack"||mode=="attackoff"){').Replace('hold+.001','hold+.005')
+          Set-Content $p $s
+          cmake --build build --config Release --target HairballFactoryNative --parallel 4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($att in 0,1) {
+            foreach ($mode in 'attack','attackoff') {
+              & build/Release/HairballFactoryNative.exe 0 0 $att $mode | Out-File -Encoding utf8 "evidence/$att-$mode.csv"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            $on=@(Import-Csv "evidence/$att-attack.csv")
+            $off=@(Import-Csv "evidence/$att-attackoff.csv")
+            for ($k=0;$k -lt 100;$k++) {
+              $lo=$k/20000.0; $hi=($k+1)/20000.0
+              $p1=($on | Where-Object { [double]$_.time -ge $lo -and [double]$_.time -lt $hi } | ForEach-Object { [math]::Abs([double]$_.output_rms) } | Measure-Object -Maximum).Maximum
+              $p0=($off | Where-Object { [double]$_.time -ge $lo -and [double]$_.time -lt $hi } | ForEach-Object { [math]::Abs([double]$_.output_rms) } | Measure-Object -Maximum).Maximum
+              if ($p0 -gt 0 -and $p1 -gt 0) { Write-Host "attack=$att time_us=$($lo*1e6) GR_dB=$([math]::Round(20*[math]::Log10($p0/$p1),4))" }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: attack-pot-${{ matrix.pot }}
+          path: evidence
